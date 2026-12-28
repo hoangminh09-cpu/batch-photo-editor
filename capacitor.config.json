@@ -1,0 +1,13 @@
+{
+  "appId": "com.rephotoroom.batch",
+  "appName": "re:Photoroom",
+  "webDir": "www",
+  "backgroundColor": "#ffffff",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "css",
+      "initialViewportFitValueHint": "cover",
+      "style": "LIGHT"
+    }
+  }
+}

@@ -1,1 +1,240 @@
-# batch-photo-editor
+# re:Photoroom Batch
+
+A batch product-photo editor for the web, Android and iOS, built as a clean-room study project. Import a batch of photos, get automatic cut-outs, style one image and apply that look to the whole batch, then export everything. No server is involved, and the website needs no build step or dependencies.
+
+**Everything runs on your device.** Images, edits and thumbnails stay on the device (IndexedDB); nothing is uploaded anywhere.
+
+> Personal study project. Not affiliated with, endorsed by, or containing code/assets from Photoroom.
+
+---
+
+## Features
+
+| Area | What it does |
+| --- | --- |
+| **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), drag & drop of files or folders, and **Try 12 demo images** to test the batch flow without any files. Up to 250 images per project. |
+| **Auto cut-out** | Each image is processed in a 3-at-a-time queue. The subject is separated from plain / uniform studio backgrounds with a border flood-fill; failures can be retried per tile. |
+| **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
+| **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
+| **Layout** | Center / original placement, inset padding, fit / fill, rotation, flip, and output size (per-photo original, subject bounding box, or fixed custom W×H). |
+| **Adjust & shadow** | Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. |
+| **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
+| **Apply to all** | Copy the look (background, placement, output size, shadow, adjustments, layers) from one image to every other image — or copy / paste edits onto a selection. One undo step reverts it. |
+| **Selection** | Click, Ctrl/Cmd-click to toggle, Shift-click for range, Ctrl+A for all, per-section Select, duplicate (Ctrl+D), delete, rename, quick-look preview. |
+| **Projects** | Autosave to IndexedDB, project picker screen, rename, delete, and `?projectId=…` deep links. |
+| **Export** | PNG / JPG / WebP / auto format, optional 2–4× upscale, export all / selected / one section, live progress with cancel, and a single `.zip` download (built in JS, no libraries). |
+
+Keyboard shortcuts: `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` redo · `Ctrl/Cmd+A` select all · `Ctrl/Cmd+D` duplicate · `Delete` delete selection · `Esc` clear selection / close dialogs.
+
+---
+
+## Run locally
+
+The app uses native ES modules, so open it over HTTP (opening `index.html` directly from disk will not work in most browsers):
+
+```bash
+# from the re-photoroom folder — any static server works
+python -m http.server 8080
+# then open http://localhost:8080
+```
+
+or `npx serve .`, or VS Code's Live Server extension.
+
+### Quick test without files
+
+1. Open the app — on first run an empty batch is created automatically.
+2. Click **Try 12 demo images**. Twelve generated product photos are imported and cut out automatically.
+3. Click a tile, then in the right-hand panel:
+   - **Background** → pick a swatch or a custom colour.
+   - **Layers** → *Text*, edit the wording / colour / position.
+   - **AI** → click a prompt chip, then click one of the two generated backgrounds.
+4. Press **Apply all** in the floating bar at the bottom — the look is applied to all 12 images.
+5. Click **Export** → *Export ZIP* → the browser downloads a ZIP with all 12 rendered images.
+6. Reload the page: the project reopens from IndexedDB. Click the logo / **Projects** to see all saved projects.
+
+---
+
+## Mobile apps (Android and iOS)
+
+The apps are the same code in a [Capacitor](https://capacitorjs.com) shell. `npm run build` copies the site to `www/` and bundles `native/bridge.js` (saving, sharing, back button, haptics) into it. After changing web code, run the platform command again.
+
+On phones the UI switches to a bottom tab bar and an editor sheet with a live preview. Long-press a photo to select several. Exports can be shared or saved: on Android to `Documents/rePhotoroom`, on iOS to the Files app.
+
+**Setup (once):** Node 24+, then `npm install`.
+
+**Android** needs [Android Studio](https://developer.android.com/studio) (it includes the SDK and JDK):
+
+```bash
+npm run android     # builds, syncs and opens Android Studio; press Run
+npm run apk         # Windows: debug APK in android/app/build/outputs/apk/debug/
+```
+
+**iOS** needs a Mac with Xcode:
+
+```bash
+npm run ios         # builds, syncs and opens Xcode; choose your signing team, press Run
+```
+
+The iOS project was generated on Windows, where Capacitor cannot finish `cap sync ios` without symlink rights (Developer Mode). Running `npm run ios` on the Mac completes it.
+
+**Without an app store (iPhone and Android):** put the site on any HTTPS host, either GitHub Pages (below) or by running `npm run site` and uploading the `site/` folder. Then open it on the phone:
+
+- iPhone: Safari → *Share* → *Add to Home Screen* → *Add*.
+- Android: Chrome → menu → *Add to Home screen*.
+
+It opens full screen and works offline after the first launch. On iPhone the installed app has its own storage, so projects made in Safari do not appear in it; deleting the app deletes its projects.
+
+**Before publishing to a store:** choose your own name, icon and `appId` (in `capacitor.config.json` and both native projects; the ID cannot change after release), set up signing, and add the [privacy manifest](https://capacitorjs.com/docs/ios/privacy-manifest) Apple requires for the Filesystem plugin.
+
+Other commands: `npm test` (after `npm run build`; drives the app in installed Chrome) and `npm run icons` (redraws all icons and splash screens).
+
+---
+
+## Host on GitHub Pages
+
+The folder is already a ready-to-publish static site (relative paths only, `.nojekyll` included).
+
+### Option A — deploy from a branch (simplest)
+
+1. Create a new repository on GitHub, e.g. `re-photoroom`.
+2. Push the **contents of this folder** to the repository root:
+
+   ```bash
+   cd re-photoroom
+   git init
+   git add .
+   git commit -m "re:Photoroom Batch static app"
+   git branch -M main
+   git remote add origin https://github.com/hoangminh09-cpu/batch-photo-editor.git
+   git push -u origin main
+   ```
+
+3. In the repository: **Settings → Pages → Build and deployment**
+   - Source: **Deploy from a branch**
+   - Branch: **main**, folder **/ (root)** → **Save**.
+4. After a minute the site is live at:
+
+   ```
+   https://hoangminh09-cpu.github.io/batch-photo-editor/
+   ```
+
+Every later `git push` to `main` redeploys automatically.
+
+### Option B — GitHub Actions
+
+Create `.github/workflows/pages.yml` in the repo:
+
+```yaml
+name: Deploy static app to Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
+```
+
+Then set **Settings → Pages → Source** to **GitHub Actions**.
+
+### Notes for GitHub Pages
+
+- No build step, external CDNs or fonts. `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
+- All links are relative (`./styles.css`, `./js/app.js`, …), so the app works under `https://<user>.github.io/<repo>/` as well as a custom domain.
+- The app writes only to browser-local storage (IndexedDB + a little `localStorage`), so each visitor has their own private projects.
+- The `?projectId=` deep link is a query string on `index.html`, so no SPA 404 fallback is needed.
+
+---
+
+## Project structure
+
+```
+re-photoroom/
+├── index.html          App shell (static markup, loads ./styles.css and ./js/app.js)
+├── styles.css          Complete light-theme UI incl. responsive/mobile layout
+├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
+├── native/bridge.js    Native features for the mobile apps
+├── capacitor.config.json, android/, ios/   Native app projects
+├── scripts/            Web build, icons, browser test
+├── .nojekyll           Tells GitHub Pages to serve files untouched
+├── README.md
+└── js/
+    ├── app.js          UI controller: grid, inspector tabs, modals, export, import, drag & drop
+    ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
+    ├── imageproc.js    Canvas pipeline: cut-out, render composite, presets, layer defaults
+    ├── ai.js           Offline procedural background generator (+ swap point for a real API)
+    ├── platform.js     Web / phone / native differences: save, share, haptics
+    ├── demo.js         Generates 12 demo product photos as File objects
+    ├── zip.js          Minimal ZIP writer (store mode, CRC32) — no dependencies
+    ├── db.js           IndexedDB wrapper (projects + binary blobs)
+    └── util.js         Icons, formatting and DOM helpers
+```
+
+### Data model (per image)
+
+```js
+item = {
+  id, name, status: 'processing' | 'ready' | 'failed',
+  sourceBlobId, cutoutBlobId, sourceDims, cutoutBox, cutoutOk,
+  doc: {
+    background: { type: 'transparent' | 'color' | 'gradient' | 'image' | 'original', ... },
+    placement:  { type: 'center' | 'original', insetPct, mode: 'fit' | 'fill', rotation, flipH },
+    outputSize: { type: 'original' | 'subjectBox' | 'custom', width?, height? },
+    adjust:     { brightness, contrast, saturation, blur },
+    shadow:     { type, intensity, blur, dx, dy },
+    layers:     [ { type: 'text' | 'shape' | 'image', x, y, rot, opacity, ... } ],
+  },
+}
+```
+
+Edits are stored as JSON per image; `document.layers` is drawn over the cut-out subject in order. Undo/redo keeps up to 60 document snapshots.
+
+---
+
+## Swapping in a real AI background service
+
+The AI tab is intentionally isolated so the offline generator can be replaced without touching the rest of the app. `js/ai.js` exports:
+
+```js
+generateScenes(prompt, count = 2) // → [{ id, prompt, seed, blob, dataUrl }]
+```
+
+Point it at your own backend / image-generation API, return the same shape, and the AI tab, "AI applied to selection", recents and undo all keep working. The same applies to the other approximations:
+
+| Demo implementation | Production swap |
+| --- | --- |
+| Border flood-fill cut-out (`computeCutout` in `js/imageproc.js`) | A real segmentation model (e.g. ONNX / WASM background removal) returning a transparent PNG blob |
+| Procedural seeded scenes (`generateScenes` in `js/ai.js`) | Text-to-image API |
+| Canvas drop shadows (`renderItem` in `js/imageproc.js`) | Depth-aware shadow model using the same `shadow` doc fields |
+| High-quality resampling for 2–4× upscale | AI upscaler behind the same export option |
+
+---
+
+## Known limits of the browser demo
+
+- **Cut-out quality depends on the background.** The flood-fill approach assumes a fairly uniform backdrop around the subject (like the demo photos and typical studio product shots). Busy or textured backgrounds may leave background fragments or eat into the subject; those tiles are marked failed and can be retried, and "Original photo" background always keeps the untouched photo.
+- **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
+- **Upscale is resampling,** not AI super-resolution — labels are honest about this in the export dialog.
+- **Data lives in this browser only.** Clearing site data removes projects; there is no cloud sync or account.
+
+## License / attribution
+
+Original clean-room code written for personal study of batch photo-editing workflows. No Photoroom code, WASM, images or trademarks are bundled. The yellow/black visual language is only an homage for private learning — do not publish it as Photoroom or imply affiliation.
