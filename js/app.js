@@ -2130,6 +2130,15 @@ function openTileMenu(anchor, id) {
   openMenu(anchor, [
     { label: 'Quick look', icon: 'expand', action: () => openFocusModal(id) },
     {
+      label: 'Open a copy in Studio',
+      icon: 'edit',
+      disabled: item.status !== 'ready',
+      action: async () => {
+        await store.flush();
+        location.href = `./studio.html?batch=${encodeURIComponent(store.project.id)}&item=${encodeURIComponent(id)}`;
+      },
+    },
+    {
       label: 'Rename…',
       icon: 'edit',
       action: () =>

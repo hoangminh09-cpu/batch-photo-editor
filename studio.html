@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#ffffff" />
+    <meta name="description" content="Product photo studio: cut-outs, backgrounds, shadows, retouch, resize, templates and video, in your browser." />
+    <title>Studio — re:Photoroom</title>
+    <link rel="icon" href="./icons/icon-192.png" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./studio.css" />
+  </head>
+  <body data-view="home">
+    <header class="topbar">
+      <button class="icon-btn" id="btnHome" title="Home" aria-label="Home"></button>
+      <span class="brand-text home-only">re:Photoroom <span style="font-weight: 500; color: var(--muted)">Studio</span></span>
+      <a class="btn home-only" style="margin-left: auto; text-decoration: none" href="./index.html">Batch</a>
+      <input id="docName" class="project-name editor-only" maxlength="80" aria-label="Design name" autocomplete="off" spellcheck="false" />
+      <span id="saveState" class="save-state editor-only" role="status">Saved</span>
+      <div class="topbar-actions editor-only">
+        <button class="icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
+        <button class="icon-btn" id="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
+        <button class="btn primary" id="btnExport"></button>
+      </div>
+    </header>
+
+    <main id="home" class="home"></main>
+
+    <main id="editor" class="editor">
+      <nav id="rail" class="rail" aria-label="Editor tools"></nav>
+      <aside id="panel" class="side-panel" aria-label="Options"></aside>
+      <section id="stage" class="design-stage" aria-label="Canvas">
+        <div id="frame" class="frame">
+          <canvas id="view"></canvas>
+          <div id="guides"></div>
+          <div id="selBox" class="sel-box hidden">
+            <i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i><i data-h="n"></i><i data-h="s"></i><i data-h="e"></i><i data-h="w"></i><i data-h="rot"></i>
+          </div>
+        </div>
+        <div class="stage-tools">
+          <button class="icon-btn sm" id="btnZoomOut" aria-label="Zoom out"></button><button id="zoomLabel" title="Fit to screen">100%</button><button class="icon-btn sm" id="btnZoomIn" aria-label="Zoom in"></button>
+        </div>
+      </section>
+    </main>
+
+    <div id="tool" class="tool hidden" role="dialog" aria-modal="true"></div>
+    <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true"><div class="drop-card">Drop photos to add them</div></div>
+    <div id="modalRoot"></div>
+    <div id="busy" class="busy hidden" role="status"><div><i class="spinner spinner-dark"></i><span></span></div></div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <input id="picker" type="file" hidden />
+    <noscript>This app needs JavaScript.</noscript>
+    <script type="module" src="./js/studio/main.js"></script>
+  </body>
+</html>

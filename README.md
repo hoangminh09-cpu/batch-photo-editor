@@ -1,14 +1,19 @@
-# re:Photoroom Batch
+# re:Photoroom
 
-A batch product-photo editor for the web, Android and iOS, built as a clean-room study project. Import a batch of photos, get automatic cut-outs, style one image and apply that look to the whole batch, then export everything. No server is involved, and the website needs no build step or dependencies.
+A product-photo editor for the web, Android and iOS, built as a clean-room study project. It has two pages:
 
-**Everything runs on your device.** Images, edits and thumbnails stay on the device (IndexedDB); nothing is uploaded anywhere.
+- **Batch** (`index.html`): edit up to 250 photos at once.
+- **Studio** (`studio.html`): design one photo at a time, with retouching, templates, resizing, collage and video.
+
+In Batch you import a batch of photos, get automatic cut-outs, style one image and apply that look to the whole batch, then export everything. No server is involved, and the website needs no build step or dependencies.
+
+**Everything runs on your device.** Images, edits and thumbnails stay on the device (IndexedDB); nothing is uploaded, unless you connect your own AI service in Studio (see below).
 
 > Personal study project. Not affiliated with, endorsed by, or containing code/assets from Photoroom.
 
 ---
 
-## Features
+## Batch features
 
 | Area | What it does |
 | --- | --- |
@@ -28,6 +33,39 @@ Keyboard shortcuts: `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` redo · `
 
 ---
 
+## Studio features
+
+| Area | What it does |
+| --- | --- |
+| **Start** | Choose or take a photo, drag & drop, or **Try a demo product**. Tool shortcuts, your saved designs, and *Open a copy in Studio* in a Batch photo's menu. |
+| **Cut-out** | Background remover, plus an editor with erase / restore brushes and tap-to-erase / tap-to-restore. |
+| **Retouch** | Paint over something and it is filled in from its surroundings. |
+| **Photo tools** | Crop, replace, auto enhance, relight, enlarge 2× / 4×, adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
+| **Shadows** | Soft, hard, floating and 2D, with direction, spread, hardness and colour. |
+| **Background** | Colours, gradients, own images, and scenes painted offline from a prompt. |
+| **Insert and text** | Photos, shapes, stickers, text styles, curved text, text backgrounds. |
+| **Templates** | 15 templates, and you can save your own. |
+| **Resize** | 58 marketplace and social sizes; fit, fill, or expand the photo's backdrop. |
+| **Brand** | Colour palettes, logos and saved backgrounds. |
+| **Collage and video** | Photo collages; seven motions exported as MP4 or WebM, whichever the browser can record. |
+| **Editing** | Layers (hide, lock, reorder), pinch / drag / rotate, undo, autosave, export to PNG / JPG / WebP, share and copy. |
+
+### Optional AI service
+
+Studio shot, virtual model, ghost mannequin, flat lay, new angle, described edits and new images need a large image model, which cannot run in this app. They stay off until you open **AI → Connect** and enter the address and key of an OpenAI-style image API. Then:
+
+- the photo and prompt you use are **sent to that service**, and it may charge you;
+- the key is kept only until the tab closes, unless you tick *Remember*. Do not tick it on a shared computer;
+- the address must use `https` and the service must allow calls from a browser.
+
+This has only been tested against a stand-in server, not a real service.
+
+### Not included
+
+Accounts, teams, comments, cloud sync, the developer API dashboard, Shopify / marketplace publishing, billing, and a dedicated Product Fixer.
+
+---
+
 ## Run locally
 
 The app uses native ES modules, so open it over HTTP (opening `index.html` directly from disk will not work in most browsers):
@@ -41,6 +79,10 @@ python -m http.server 8080
 or `npx serve .`, or VS Code's Live Server extension.
 
 ### Quick test without files
+
+**Studio:** open `studio.html`, click **Try a demo product**, then try *Shadow*, *Templates*, *Resize* and *Animate*.
+
+**Batch:**
 
 1. Open the app — on first run an empty batch is created automatically.
 2. Click **Try 12 demo images**. Twelve generated product photos are imported and cut out automatically.
@@ -86,7 +128,7 @@ It opens full screen and works offline after the first launch. On iPhone the ins
 
 **Before publishing to a store:** choose your own name, icon and `appId` (in `capacitor.config.json` and both native projects; the ID cannot change after release), set up signing, and add the [privacy manifest](https://capacitorjs.com/docs/ios/privacy-manifest) Apple requires for the Filesystem plugin.
 
-Other commands: `npm test` (after `npm run build`; drives the app in installed Chrome) and `npm run icons` (redraws all icons and splash screens).
+Other commands: `npm test` (after `npm run build` and `npm run site`; drives Batch in installed Chrome), `npm run test:studio` (the same for Studio) and `npm run icons` (redraws all icons and splash screens).
 
 ---
 
@@ -170,6 +212,7 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 re-photoroom/
 ├── index.html          App shell (static markup, loads ./styles.css and ./js/app.js)
 ├── styles.css          Complete light-theme UI incl. responsive/mobile layout
+├── studio.html, studio.css   Studio page
 ├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
 ├── native/bridge.js    Native features for the mobile apps
 ├── capacitor.config.json, android/, ios/   Native app projects
@@ -185,7 +228,18 @@ re-photoroom/
     ├── demo.js         Generates 12 demo product photos as File objects
     ├── zip.js          Minimal ZIP writer (store mode, CRC32) — no dependencies
     ├── db.js           IndexedDB wrapper (projects + binary blobs)
-    └── util.js         Icons, formatting and DOM helpers
+    ├── util.js         Icons, formatting and DOM helpers
+    └── studio/
+        ├── main.js     Start-up, home screen, tool shortcuts, hand-over from Batch
+        ├── editor.js   Canvas interaction, undo, saving, photo operations, export
+        ├── panels.js, ui.js   Side panels and shared controls
+        ├── tools.js    Full-screen cut-out, retouch and crop
+        ├── model.js    Layers, sizes, templates, text styles
+        ├── render.js   Draws a design: shadows, text, shapes, effects
+        ├── fx.js, inpaint-worker.js   Pixel effects and retouch fill
+        ├── video.js    Motions and recording
+        ├── ai-service.js   Optional AI service
+        └── db.js       Its own IndexedDB, separate from Batch
 ```
 
 ### Data model (per image)
@@ -232,6 +286,8 @@ Point it at your own backend / image-generation API, return the same shape, and 
 
 - **Cut-out quality depends on the background.** The flood-fill approach assumes a fairly uniform backdrop around the subject (like the demo photos and typical studio product shots). Busy or textured backgrounds may leave background fragments or eat into the subject; those tiles are marked failed and can be retried, and "Original photo" background always keeps the untouched photo.
 - **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
+- **Studio removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Edit cutout* to erase the rest.
+- **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.
 - **Upscale is resampling,** not AI super-resolution — labels are honest about this in the export dialog.
 - **Data lives in this browser only.** Clearing site data removes projects; there is no cloud sync or account.
 

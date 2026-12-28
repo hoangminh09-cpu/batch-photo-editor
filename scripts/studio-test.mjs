@@ -1,0 +1,588 @@
+/**
+ * Drives the Studio page in installed Chrome. Usage: npm run test:studio [scenario...]
+ * SHOTS_DIR=folder saves screenshots.
+ */
+import { createServer } from 'node:http';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { extname, join, resolve } from 'node:path';
+import { chromium, devices } from 'playwright-core';
+
+const SHOTS = process.env.SHOTS_DIR;
+if (SHOTS) await mkdir(SHOTS, { recursive: true });
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+let aiCalls = [];
+let offline = false;
+const server = createServer(async (req, res) => {
+  if (offline) return req.socket.destroy();
+  const { pathname } = new URL(req.url, 'http://x');
+  if (pathname.startsWith('/v1/')) {
+    // Stand-in for an AI service: records the request and answers with an app icon.
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    aiCalls.push({ path: pathname, auth: req.headers.authorization, body: Buffer.concat(chunks).toString('latin1') });
+    const b64 = (await readFile('icons/icon-192.png')).toString('base64');
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data: [{ b64_json: b64 }] }));
+    return;
+  }
+  try {
+    const file = join(resolve('.'), pathname === '/' ? 'index.html' : decodeURIComponent(pathname));
+    const body = await readFile(file);
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(body);
+  } catch {
+    res.writeHead(404).end();
+  }
+});
+await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
+const base = `http://127.0.0.1:${server.address().port}`;
+const browser = await chromium.launch({ channel: 'chrome' });
+const check = (cond, msg) => {
+  if (!cond) throw new Error(msg);
+};
+
+async function open(options = { viewport: { width: 1366, height: 820 } }) {
+  const context = await browser.newContext(options);
+  const page = await context.newPage();
+  page.setDefaultTimeout(20000);
+  page.errors = [];
+  page.on('pageerror', (e) => page.errors.push(e.message));
+  page.on('console', (m) => ['error', 'warning'].includes(m.type()) && !/willReadFrequently/.test(m.text()) && page.errors.push(m.text()));
+  await page.goto(`${base}/studio.html`);
+  await page.waitForSelector('body[data-ready]');
+  page.shot = async (name) => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });
+  page.idle = async () => {
+    await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'));
+    await page.waitForTimeout(120);
+  };
+  page.fits = async (where) => check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where}: wider than the screen`);
+  /** Starts a tool with a generated photo: demo product n, or a drawn test picture. */
+  page.begin = async (tool, n = 0) => {
+    await page.evaluate(async ([t, i]) => {
+      const { makeDemoFiles } = await import('./js/demo.js');
+      window.done = window.__studio.start(t, [(await makeDemoFiles(12))[i]]);
+      if (t !== 'retouch') await window.done;
+    }, [tool, n]);
+    await page.idle();
+  };
+  page.layer = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__studio.E.selected())));
+  page.doc = () => page.evaluate(() => JSON.parse(JSON.stringify(window.__studio.ed.doc)));
+  /** Mean difference between the canvas before and after an action. */
+  page.changes = async (name, action, min = 0.05) => {
+    const grab = () => page.evaluate(async () => {
+      await window.__studio.E.refresh();
+      const c = document.querySelector('#view');
+      const s = document.createElement('canvas');
+      s.width = s.height = 200;
+      s.getContext('2d').drawImage(c, 0, 0, 200, 200);
+      return [...s.getContext('2d').getImageData(0, 0, 200, 200).data];
+    });
+    const a = await grab();
+    await action();
+    await page.idle();
+    const b = await grab();
+    let d = 0;
+    for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]);
+    d /= a.length;
+    check(d >= min, `${name} did not change the picture (${d.toFixed(3)})`);
+    return d;
+  };
+  page.slide = (path, v) => page.locator(`[data-p="${path}"]`).evaluate((el, value) => {
+    el.value = value;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+  }, v);
+  page.openGroup = async (g) => {
+    const d = page.locator(`[data-group="${g}"]`);
+    if (!(await d.evaluate((x) => x.open))) await d.locator('summary').click();
+  };
+  return page;
+}
+
+const scenarios = {
+  async effects() {
+    const page = await open();
+    await page.shot('home');
+    await page.fits('home');
+    await page.begin('shadows');
+    const l = await page.layer();
+    check(l.maskId && l.crop && l.crop.w < 0.9, 'the subject should be cut out and trimmed');
+    await page.shot('editor');
+    for (const t of ['none', 'soft', 'hard', 'floating', 'drop']) await page.changes(`shadow ${t}`, () => page.click(`[data-set="L.fx.shadow.type"][data-v='"${t}"']`));
+    await page.click(`[data-set="L.fx.shadow.type"][data-v='"hard"']`);
+    for (const d of ['left', 'front', 'back', 'right']) await page.changes(`direction ${d}`, () => page.click(`[data-set="L.fx.shadow.dir"][data-v='"${d}"']`));
+    await page.shot('shadow-hard');
+    await page.openGroup('Adjust');
+    for (const k of ['brightness', 'contrast', 'highlights', 'shadows', 'saturation', 'warmth', 'hue', 'sharpen']) {
+      await page.changes(k, () => page.slide(`L.fx.adjust.${k}`, 60), 0.01);
+    }
+    await page.click('[data-act="resetadjust"]');
+    await page.openGroup('Filter');
+    for (const k of ['noir', 'fade', 'mono', 'process', 'tonal', 'chrome', 'sepia', 'none']) await page.changes(`filter ${k}`, () => page.click(`[data-set="L.fx.filter.name"][data-v='"${k}"']`));
+    await page.openGroup('Blur');
+    for (const k of ['bokeh', 'disc', 'box', 'motion', 'pixelate', 'gaussian']) await page.changes(`blur ${k}`, () => page.click(`[data-set="L.fx.blur.type"][data-v='"${k}"']`), 0.01);
+    await page.slide('L.fx.blur.amount', 0);
+    for (const [g, p] of [['Outline', 'L.fx.outline.on'], ['Reflection', 'L.fx.reflection.on']]) {
+      await page.openGroup(g);
+      await page.changes(g, () => page.locator(`[data-p="${p}"]`).check());
+    }
+    await page.shot('outline-reflection');
+    await page.openGroup('Perspective');
+    await page.changes('perspective h', () => page.slide('L.fx.persp.h', 60));
+    await page.changes('perspective v', () => page.slide('L.fx.persp.v', -50));
+    await page.shot('perspective');
+    await page.openGroup('Blend and pattern');
+    await page.changes('opacity', () => page.slide('L.opacity', 50));
+    await page.changes('pattern', () => page.locator('[data-p="L.fx.tile.on"]').check());
+    const before = await page.doc();
+    const steps = 6;
+    for (let i = 0; i < steps; i++) await page.click('#btnUndo');
+    check(JSON.stringify(await page.doc()) !== JSON.stringify(before), 'undo did nothing');
+    for (let i = 0; i < steps; i++) await page.click('#btnRedo');
+    check(JSON.stringify(await page.doc()) === JSON.stringify(before), 'redo did not restore the design');
+    return page;
+  },
+
+  async canvas() {
+    const page = await open();
+    await page.begin('remove', 3);
+    check((await page.doc()).bg.type === 'transparent', 'background remover should leave a transparent background');
+    const rect = () => page.locator('#selBox').boundingBox();
+    const drag = async (x0, y0, x1, y1) => {
+      await page.mouse.move(x0, y0);
+      await page.mouse.down();
+      await page.mouse.move((x0 + x1) / 2, (y0 + y1) / 2);
+      await page.mouse.move(x1, y1);
+      await page.mouse.up();
+    };
+    let r = await rect();
+    const a = await page.layer();
+    await drag(r.x + r.width / 2, r.y + r.height / 2, r.x + r.width / 2 + 60, r.y + r.height / 2 + 35);
+    const b = await page.layer();
+    check(b.x > a.x + 20 && b.y > a.y + 10, 'dragging did not move the layer');
+    r = await rect();
+    await drag(r.x + r.width, r.y + r.height, r.x + r.width * 0.7, r.y + r.height * 0.7);
+    const c = await page.layer();
+    check(c.w < b.w * 0.8 && Math.abs(c.w / c.h - b.w / b.h) < 0.01, 'corner handle should scale in proportion');
+    check(Math.abs(c.x - c.w / 2 - (b.x - b.w / 2)) < 2, 'the opposite corner should stay in place');
+    r = await rect();
+    await drag(r.x + r.width / 2, r.y + r.height + 26, r.x - 40, r.y + r.height / 2);
+    check(Math.abs((await page.layer()).rot) > 40, 'rotate handle did not rotate');
+    await page.keyboard.press('Control+d');
+    check((await page.doc()).layers.length === 2, 'Ctrl+D should duplicate');
+    await page.keyboard.press('Delete');
+    check((await page.doc()).layers.length === 1, 'Delete should remove the layer');
+
+    await page.click('[data-tab="insert"]');
+    for (const s of ['rect', 'ellipse', 'triangle', 'star', 'badge', 'heart', 'line', 'arrow', 'bubble']) {
+      await page.click(`[data-tab="insert"]`);
+      await page.changes(`shape ${s}`, () => page.click(`[data-shape="${s}"]`), 0.01);
+      await page.keyboard.press('Delete');
+    }
+    await page.click('[data-tab="text"]');
+    await page.shot('text-styles');
+    await page.click('[data-textstyle="7"]');
+    await page.fill('#textField', 'CURVED <b>TEXT</b>');
+    await page.locator('#textField').blur();
+    check((await page.layer()).text === 'CURVED <b>TEXT</b>', 'text was not saved');
+    await page.click('[data-tab="layers"]');
+    check((await page.locator('.layer-item').first().innerText()).includes('<b>'), 'layer names must be shown as plain text');
+    await page.locator('[data-lact="hide"]').first().click();
+    check((await page.doc()).layers.at(-1).hidden, 'hide did not work');
+    await page.shot('layers');
+    return page;
+  },
+
+  async pixels() {
+    const page = await open();
+    // Retouch: a red blob on a two-tone wall must vanish and the edge must continue.
+    const res = await page.evaluate(async () => {
+      const { inpaint, makeCanvas } = await import('./js/studio/fx.js');
+      const make = (blob) => {
+        const c = makeCanvas(900, 700);
+        const x = c.getContext('2d');
+        x.fillStyle = '#c9b79c';
+        x.fillRect(0, 0, 900, 700);
+        x.fillStyle = '#5b7f8f';
+        x.fillRect(0, 380, 900, 320);
+        for (let i = 0; i < 900; i += 45) {
+          x.fillStyle = 'rgba(0,0,0,.18)';
+          x.fillRect(i, 0, 6, 700);
+        }
+        if (blob) {
+          x.fillStyle = '#e01010';
+          x.beginPath();
+          x.arc(450, 380, 70, 0, 7);
+          x.fill();
+        }
+        return c;
+      };
+      const mask = makeCanvas(900, 700);
+      const m = mask.getContext('2d');
+      m.beginPath();
+      m.arc(450, 380, 80, 0, 7);
+      m.fill();
+      const t = performance.now();
+      const out = await inpaint(make(true), mask);
+      const ms = performance.now() - t;
+      const a = out.getContext('2d').getImageData(360, 290, 180, 180).data;
+      const b = make(false).getContext('2d').getImageData(360, 290, 180, 180).data;
+      let d = 0;
+      let red = 0;
+      for (let i = 0; i < a.length; i += 4) {
+        d += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]);
+        if (a[i] > 180 && a[i + 1] < 80) red++;
+      }
+      return { diff: d / (a.length * 0.75), red, ms, url: out.toDataURL() };
+    });
+    if (SHOTS) await writeFile(join(SHOTS, 'inpaint.png'), Buffer.from(res.url.split(',')[1], 'base64'));
+    console.log(`  retouch: mean error ${res.diff.toFixed(1)} of 255, ${Math.round(res.ms)} ms`);
+    check(res.red === 0, `retouch left ${res.red} red pixels`);
+    check(res.diff < 14, `retouch does not match its surroundings (${res.diff.toFixed(1)})`);
+
+    // Automatic cut-outs drop the photo's own shadow but never a grey product.
+    const areas = await page.evaluate(async () => {
+      const { makeDemoFiles } = await import('./js/demo.js');
+      const { makeCanvas, gaussian } = await import('./js/studio/fx.js');
+      const { photoCanvas } = await import('./js/studio/render.js');
+      const { start, E } = window.__studio;
+      const area = async (file) => {
+        await start('remove', [file]);
+        const l = E.selected();
+        if (!l.maskId) return null;
+        const c = photoCanvas(l);
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let n = 0;
+        for (let i = 3; i < d.length; i += 4) n += d[i] > 127;
+        return n;
+      };
+      const file = (c) => new Promise((ok) => c.toBlob((b) => ok(new File([b], 'x.jpg', { type: 'image/jpeg' })), 'image/jpeg', 0.92));
+      const box = (colour) => {
+      const c = makeCanvas(800, 800);
+      const x = c.getContext('2d');
+      x.fillStyle = '#f4f4f4';
+      x.fillRect(0, 0, 800, 800);
+      x.fillStyle = '#777';
+      x.beginPath();
+      x.ellipse(400, 600, 240, 30, 0, 0, 7);
+      x.fill();
+      gaussian(c, 14);
+      // The blur leaves see-through borders, which JPEG would turn black.
+      x.globalCompositeOperation = 'destination-over';
+      x.fillStyle = '#f4f4f4';
+      x.fillRect(0, 0, 800, 800);
+      x.globalCompositeOperation = 'source-over';
+      x.fillStyle = colour;
+      x.fillRect(250, 200, 300, 400);
+      return c;
+      };
+      const busy = makeCanvas(400, 400);
+      const y = busy.getContext('2d');
+      for (let i = 0; i < 1600; i++) {
+        y.fillStyle = `hsl(${(i * 137) % 360} 80% 50%)`;
+        y.fillRect((i % 40) * 10, Math.floor(i / 40) * 10, 10, 10);
+      }
+      const bottle = (await makeDemoFiles(1))[0];
+      return { grey: await area(await file(box('#b4b4b4'))), blue: await area(await file(box('#3a6ea5'))), bottle: await area(bottle), bottleBottom: (() => { const c = E.selected().crop; return c.y + c.h; })(), busy: await area(await file(busy)) };
+    });
+    await page.idle();
+    check(Math.abs(areas.blue / 120000 - 1) < 0.06, `blue box on white: ${areas.blue} px instead of 120000`);
+    // Grey like its own shadow: some shadow may stay, but the box must not be eaten.
+    check(areas.grey > 113000 && areas.grey < 150000, `grey box on white: ${areas.grey} px instead of 120000`);
+    check(areas.bottleBottom < 0.76, `the bottle still has its floor shadow (bottom at ${areas.bottleBottom.toFixed(3)})`);
+    check(areas.busy === null, 'a busy background should be reported, not guessed');
+    check(await page.locator('.toast.warning').count(), 'the user should be told why the cut-out failed');
+
+    // Retouch and cutout through the interface.
+    await page.begin('retouch', 1);
+    await page.waitForSelector('#tool canvas');
+    const box = await page.locator('#tool canvas').boundingBox();
+    await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.12);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.16, { steps: 4 });
+    await page.mouse.up();
+    await page.idle();
+    check(await page.isEnabled('#tool [data-t="undo"]'), 'a retouch should be undoable');
+    await page.shot('retouch');
+    await page.click('#tool [data-t="done"]');
+    await page.waitForSelector('#tool', { state: 'hidden' });
+    await page.evaluate(() => window.done);
+    await page.idle();
+
+    await page.click('[data-act="removebg"]');
+    await page.idle();
+    await page.click('[data-act="cutout"]');
+    await page.waitForSelector('#tool canvas');
+    await page.click('#tool [data-mode="smartErase"]');
+    const cb = await page.locator('#tool canvas').boundingBox();
+    await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.45);
+    await page.shot('cutout');
+    const before = await page.layer();
+    await page.click('#tool [data-t="done"]');
+    await page.idle();
+    check((await page.layer()).maskId !== before.maskId, 'the edited cutout was not applied');
+    await page.click('[data-act="restorebg"]');
+    await page.idle();
+    check(!(await page.layer()).maskId, 'restore background did not work');
+
+    await page.click('[data-act="crop"]');
+    await page.click('#tool [data-mode="1.7778"]');
+    await page.shot('crop');
+    await page.click('#tool [data-t="done"]');
+    await page.idle();
+    const l = await page.layer();
+    check(Math.abs(l.w / l.h - 16 / 9) < 0.02, `crop ratio is ${l.w / l.h}`);
+    await page.click('[data-act="up2"]');
+    await page.idle();
+    check((await page.layer()).iw === 1800, 'enlarge should double the pixels');
+    for (const act of ['enhance', 'relight']) await page.changes(act, () => page.click(`[data-act="${act}"]`), 0.01);
+    return page;
+  },
+
+  async layouts() {
+    const page = await open();
+    await page.begin('templates', 5);
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-tplpreview]')].every((c) => c.width === 240));
+    await page.shot('templates');
+    const ids = await page.locator('[data-tpl]').evaluateAll((l) => l.map((x) => x.dataset.tpl));
+    check(ids.length >= 15, 'templates are missing');
+    const src = (await page.doc()).layers.find((l) => l.type === 'photo').srcId;
+    for (const id of ids) {
+      await page.click(`[data-tpl="${id}"]`);
+      await page.waitForTimeout(200);
+      const d = await page.doc();
+      check(d.layers.filter((l) => l.srcId === src).length === 1, `${id}: product was lost`);
+      if (['sale', 'curve', 'price', 'night'].includes(id)) await page.shot(`tpl-${id}`);
+    }
+    await page.click('[data-act="savetemplate"]');
+    await page.fill('#askField', 'My look');
+    await page.click('#askOk');
+    await page.waitForSelector('.tpl-del');
+    const saved = await page.doc();
+    await page.click('[data-tpl="white"]');
+    await page.waitForTimeout(300);
+    await page.locator('.tpl button').first().click();
+    await page.waitForTimeout(400);
+    const again = await page.doc();
+    saved.layers.forEach((l, i) => {
+      const m = again.layers[i];
+      check(m && m.type === l.type && Math.hypot(m.x - l.x, m.y - l.y) < 4 && Math.abs(m.w - l.w) < 6, `own template does not reproduce layer ${i}`);
+    });
+
+    await page.click('[data-tab="resize"]');
+    await page.fill('#sizeSearch', 'story');
+    check((await page.locator('.size-row').count()) === 1, 'size search should find Instagram Story');
+    await page.click('.size-row');
+    await page.idle();
+    let d = await page.doc();
+    check(d.w === 1080 && d.h === 1920, 'resize preset was not applied');
+    await page.shot('story');
+
+    await page.click('[data-tab="background"]');
+    await page.click('[data-bgtab="scenes"]');
+    await page.changes('AI scene', () => page.click('[data-prompt="white marble"]'));
+    check((await page.locator('[data-scene]').count()) === 4, 'four scenes expected');
+    for (const k of ['zoom', 'blur']) await page.changes(`background ${k}`, () => page.slide(`D.bg.${k}`, k === 'zoom' ? 200 : 60), 0.03);
+    await page.click('[data-act="savebg"]');
+    await page.click('[data-tab="brand"]');
+    await page.click('[data-act="palette-design"]');
+    await page.click('[data-popular="0"]');
+    await page.waitForFunction(() => document.querySelectorAll('.palette').length === 2);
+    await page.shot('brand');
+
+    // Expand keeps the size asked for and fills every pixel.
+    await page.evaluate(() => window.__studio.showHome());
+    await page.begin('expand', 2);
+    await page.fill('#sizeSearch', 'youtube cover');
+    await page.click('.size-row');
+    await page.idle();
+    d = await page.doc();
+    check(d.w === 1280 && d.h === 720 && d.layers[0].w === 1280, 'expand should fill the new size');
+    await page.shot('expand');
+    const ok = await page.evaluate(() => {
+      const c = document.querySelector('#view');
+      const p = c.getContext('2d').getImageData(4, c.height / 2, 1, 1).data;
+      return p[3] === 255 && p[0] + p[1] + p[2] > 300 && p[0] + p[1] + p[2] < 760;
+    });
+    check(ok, 'the expanded area does not continue the backdrop');
+    return page;
+  },
+
+  async output() {
+    const page = await open();
+    await page.begin('shadows', 7);
+    for (const [format, magic] of [['png', '89504e47'], ['jpg', 'ffd8ff'], ['webp', '52494646']]) {
+      await page.click('#btnExport');
+      await page.selectOption('#xFormat', format);
+      await page.selectOption('#xScale', '2');
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-x="save"]')]);
+      check(dl.suggestedFilename().endsWith(`.${format}`), `bad name ${dl.suggestedFilename()}`);
+      check((await readFile(await dl.path())).toString('hex').startsWith(magic), `${format} file has the wrong type`);
+      await page.waitForSelector('.modal', { state: 'detached' });
+    }
+    await page.click('[data-tab="animate"]');
+    for (const m of ['push', 'float', 'drop', 'slide', 'turn', 'pulse', 'pan']) {
+      await page.click(`[data-motion="${m}"]`);
+      await page.waitForTimeout(150);
+    }
+    await page.locator('#secs').evaluate((el) => {
+      el.value = 2;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    const [video] = await Promise.all([page.waitForEvent('download'), page.click('[data-act="record"]')]);
+    const file = await readFile(await video.path());
+    check(file.length > 20000, `video is only ${file.length} bytes`);
+    const info = await page.evaluate(async (b64) => {
+      const v = document.createElement('video');
+      v.muted = true;
+      v.src = `data:video/mp4;base64,${b64}`;
+      await new Promise((ok, no) => { v.onloadeddata = ok; v.onerror = () => no(new Error('video cannot be played')); });
+      return [v.videoWidth, v.videoHeight, v.duration];
+    }, file.toString('base64'));
+    console.log(`  video: ${video.suggestedFilename()}, ${info[0]}x${info[1]}, ${(file.length / 1024).toFixed(0)} KB`);
+
+    // Saved, listed on the home screen, and reopened unchanged.
+    await page.idle();
+    const doc = await page.doc();
+    await page.click('#btnHome');
+    await page.waitForSelector('.project-card img');
+    await page.shot('home-designs');
+    await page.click('[data-open]');
+    await page.waitForFunction(() => window.__studio.ed.doc);
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    check(JSON.stringify(await page.doc()) === JSON.stringify(doc), 'the design changed after reopening');
+    return page;
+  },
+
+  async aiService() {
+    const page = await open();
+    await page.begin('ai', 4);
+    aiCalls = [];
+    await page.click('[data-act="connect"]');
+    await page.fill('#svUrl', 'http://example.com/v1');
+    await page.fill('#svKey', 'test-key');
+    await page.click('#svOk');
+    check((await page.locator('#svError').innerText()).includes('https'), 'insecure addresses must be refused');
+    await page.fill('#svUrl', `${base}/v1/`);
+    await page.click('#svOk');
+    check(await page.evaluate(() => !localStorage.getItem('re-photoroom.aiService')), 'the key must not be kept unless asked');
+    await page.click('[data-act="aigenerate"]');
+    await page.idle();
+    await page.waitForSelector('[data-airesult]');
+    await page.shot('ai');
+    check(aiCalls[0].path === '/v1/images/edits' && aiCalls[0].auth === 'Bearer test-key' && aiCalls[0].body.includes('name="image"'), 'wrong edit request');
+    await page.click('[data-airesult="0"]');
+    await page.idle();
+    check((await page.doc()).layers.length === 2, 'the result was not added');
+    await page.fill('#aiPrompt', 'a red chair');
+    await page.click('[data-act="aiimage"]');
+    await page.idle();
+    check(aiCalls[1].path === '/v1/images/generations' && JSON.parse(aiCalls[1].body).prompt === 'a red chair', 'wrong generate request');
+    return page;
+  },
+
+  async phone() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open(pixel);
+    await page.shot('phone-home');
+    await page.fits('phone home');
+    await page.begin('shadows', 0);
+    await page.shot('phone-editor');
+    await page.fits('phone editor');
+    for (const t of ['background', 'insert', 'text', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
+      await page.locator(`[data-tab="${t}"]`).tap();
+      await page.waitForTimeout(100);
+      const over = await page.evaluate(() => { const p = document.querySelector('#panel'); return p.scrollWidth - p.clientWidth; });
+      check(over <= 1, `${t} panel is ${over}px too wide`);
+    }
+    // Pinch with two fingers scales the selected layer.
+    const a = await page.layer();
+    const s = await page.locator('#stage').boundingBox();
+    const [cx, cy] = [s.x + s.width / 2, s.y + s.height / 2];
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, d) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: d ? [{ x: cx - d, y: cy, id: 0 }, { x: cx + d, y: cy, id: 1 }] : [] });
+    await touch('touchStart', 60);
+    for (const d of [55, 48, 40, 30]) await touch('touchMove', d);
+    await touch('touchEnd');
+    const b = await page.layer();
+    check(b.w < a.w * 0.7, `pinch did not scale (${a.w} to ${b.w})`);
+    await page.locator('[data-act="cutout"]').tap();
+    await page.shot('phone-cutout');
+    await page.fits('phone tool');
+    await page.evaluate(() => window.__studio.goBack());
+    await page.waitForSelector('#tool', { state: 'hidden' });
+    return page;
+  },
+
+  async offline() {
+    const page = await open();
+    await page.evaluate(() => navigator.serviceWorker.ready);
+    await page.context().setOffline(true);
+    offline = true;
+    try {
+      await page.reload();
+      await page.waitForSelector('body[data-ready]');
+      await page.begin('remove', 1);
+      check((await page.layer()).maskId, 'background remover should work offline');
+      await page.goto(`${base}/index.html`);
+      await page.waitForFunction(() => window.__rePhotoroom);
+      check((await page.title()).includes('Batch'), 'Batch should open offline too');
+    } finally {
+      offline = false;
+    }
+    page.errors = page.errors.filter((m) => !/Failed to load resource|ERR_INTERNET|service worker/i.test(m));
+    return page;
+  },
+
+  async batchLink() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open(pixel);
+    await page.goto(`${base}/index.html`);
+    await page.waitForFunction(() => window.__rePhotoroom);
+    await page.shot('phone-batch');
+    await page.locator('.topbar a[href="./studio.html"]').tap();
+    await page.waitForSelector('body[data-ready][data-view="home"]');
+    return page;
+  },
+
+  async fromBatch() {
+    const page = await open();
+    await page.goto(`${base}/index.html`);
+    await page.click('#emptyDemo');
+    await page.waitForFunction(() => {
+      const items = Object.values(window.__rePhotoroom?.store.project?.items || {});
+      return items.length === 12 && items.every((i) => i.status === 'ready');
+    });
+    await page.click('.tile');
+    await page.click('[data-preset="pastelBlue"]');
+    await page.click('[data-tab="layers"]');
+    await page.click('[data-insp="add-text"]');
+    await page.fill('#lyText', 'From batch');
+    await page.locator('#lyText').blur();
+    await page.locator('.tile-menu-btn').first().click();
+    await page.click('.menu-item:has-text("Studio")');
+    await page.waitForSelector('body[data-ready][data-view="editor"]');
+    const d = await page.doc();
+    check(d.bg.type === 'gradient' && d.layers[0].maskId && d.layers[1].text === 'From batch', 'the batch photo was not carried over');
+    await page.shot('from-batch');
+    return page;
+  },
+};
+
+const only = process.argv.slice(2);
+let failed = false;
+for (const [name, run] of Object.entries(scenarios)) {
+  if (only.length && !only.includes(name)) continue;
+  let page;
+  try {
+    page = await run();
+    check(!page.errors.length, `console: ${[...new Set(page.errors)].join(' | ')}`);
+    console.log(`ok    ${name}`);
+  } catch (e) {
+    failed = true;
+    console.log(`FAIL  ${name}: ${e.message}`);
+  }
+  await page?.context().close();
+}
+await browser.close();
+server.close();
+process.exit(failed ? 1 : 0);

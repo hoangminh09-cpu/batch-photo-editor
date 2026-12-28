@@ -9,17 +9,19 @@ const site = process.argv.includes('--site');
 const out = site ? 'site' : 'www';
 await rm(out, { recursive: true, force: true });
 await mkdir(out);
-for (const path of ['js', 'icons', 'styles.css', 'manifest.webmanifest']) await cp(path, `${out}/${path}`, { recursive: true });
+for (const path of ['js', 'icons', 'styles.css', 'studio.css', 'manifest.webmanifest']) await cp(path, `${out}/${path}`, { recursive: true });
 if (site) {
-  for (const path of ['index.html', 'sw.js', '.nojekyll']) await cp(path, `site/${path}`);
+  for (const path of ['index.html', 'studio.html', 'sw.js', '.nojekyll']) await cp(path, `site/${path}`);
   console.log('Built site/');
   process.exit();
 }
 
 await build({ entryPoints: ['native/bridge.js'], outfile: 'www/native.js', bundle: true, minify: true, format: 'iife', target: ['chrome107', 'safari16'] });
 
-const entry = '<script type="module" src="./js/app.js"></script>';
-const html = await readFile('index.html', 'utf8');
-if (!html.includes(entry)) throw new Error('index.html: app.js script tag not found');
-await writeFile('www/index.html', html.replace(entry, `<script src="./native.js"></script>\n    ${entry}`));
+for (const [page, script] of [['index.html', 'app.js'], ['studio.html', 'studio/main.js']]) {
+  const entry = `<script type="module" src="./js/${script}"></script>`;
+  const html = await readFile(page, 'utf8');
+  if (!html.includes(entry)) throw new Error(`${page}: ${script} script tag not found`);
+  await writeFile(`www/${page}`, html.replace(entry, `<script src="./native.js"></script>\n    ${entry}`));
+}
 console.log('Built www/');

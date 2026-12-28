@@ -12,7 +12,8 @@
     "ios": "npm run build && cap sync ios && cap open ios",
     "apk": "npm run build && cap sync android && cd android && gradlew.bat assembleDebug",
     "icons": "node scripts/make-icons.mjs",
-    "test": "node scripts/smoke-test.mjs"
+    "test": "node scripts/smoke-test.mjs",
+    "test:studio": "node scripts/studio-test.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^9.2.1",

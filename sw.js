@@ -1,8 +1,9 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v1';
+const CACHE = 're-photoroom-v2';
 const SHELL = [
-  './', './styles.css', './manifest.webmanifest', './icons/icon-192.png',
+  './', './studio.html', './styles.css', './studio.css', './manifest.webmanifest', './icons/icon-192.png',
   ...['ai', 'app', 'db', 'demo', 'imageproc', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
+  ...['ai-service', 'db', 'editor', 'fx', 'inpaint-worker', 'main', 'model', 'panels', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
 ];
 
 self.addEventListener('install', (e) => {
@@ -18,6 +19,9 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+/** Pages differ only by their query, so each is stored under one key. */
+const keyOf = (request) => (request.mode !== 'navigate' ? request : new URL(request.url).pathname.endsWith('/studio.html') ? './studio.html' : './');
+
 self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
@@ -26,11 +30,10 @@ self.addEventListener('fetch', (e) => {
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();
-          // Pages differ only by ?projectId=, so store them under one key.
-          e.waitUntil(caches.open(CACHE).then((c) => c.put(request.mode === 'navigate' ? './' : request, copy)));
+          e.waitUntil(caches.open(CACHE).then((c) => c.put(keyOf(request), copy)));
         }
         return res;
       })
-      .catch(async () => (await caches.match(request.mode === 'navigate' ? './' : request)) || Response.error()),
+      .catch(async () => (await caches.match(keyOf(request))) || Response.error()),
   );
 });
