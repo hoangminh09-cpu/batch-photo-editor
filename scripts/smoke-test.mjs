@@ -13,12 +13,14 @@ import { chromium, devices, webkit } from 'playwright-core';
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
+const PHOTOS = '/scripts/test-photos.js';
 const serve = (root) =>
   new Promise((ok) => {
     const s = createServer(async (req, res) => {
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       try {
-        const file = join(resolve(root), path === '/' ? 'index.html' : path);
+        // The test photos are not part of the built apps.
+        const file = path === PHOTOS ? join(resolve('.'), path) : join(resolve(root), path === '/' ? 'index.html' : path);
         const body = await readFile(file);
         res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(body);
       } catch {
@@ -49,7 +51,7 @@ async function open(options, { init, url = web.url, engine = browser } = {}) {
   return page;
 }
 const importDemo = async (page) => {
-  await page.click('#emptyDemo');
+  await page.evaluate(async (photos) => window.__rePhotoroom.store.addFiles(await (await import(photos)).makeDemoFiles(12)), PHOTOS);
   await page.waitForFunction(() => {
     const items = Object.values(window.__rePhotoroom.store.project.items);
     return items.length === 12 && items.every((i) => i.status === 'ready');
@@ -362,13 +364,13 @@ const scenarios = {
       const items = Object.values(window.__rePhotoroom.store.project.items);
       return items.length === n && items.every((i) => i.status === 'ready' && i.cutoutBlobId);
     }, n);
-    await page.evaluate(async () => {
-      const { store, importDemo } = window.__rePhotoroom;
-      importDemo();
+    await page.evaluate(async (photos) => {
+      const { store } = window.__rePhotoroom;
+      store.addFiles(await (await import(photos)).makeDemoFiles(12));
       while (!store.itemCount) await new Promise((r) => setTimeout(r, 1));
       store.duplicateItem(store.allItemsInOrder()[11].id); // still waiting for its cut-out
       store.addSection('Later');
-    });
+    }, PHOTOS);
     await all(13);
     await page.evaluate(() => window.__rePhotoroom.store.undo()); // to when nothing was cut out yet
     await all(13);
@@ -395,7 +397,7 @@ const scenarios = {
   async deleteFreesPhotos() {
     const page = await open({ viewport: { width: 1200, height: 800 } });
     await importDemo(page);
-    const result = await page.evaluate(async () => {
+    const result = await page.evaluate(async (photos) => {
       const { store } = window.__rePhotoroom;
       const count = () => new Promise((ok) => {
         const o = indexedDB.open('re-photoroom');
@@ -405,7 +407,7 @@ const scenarios = {
       await store.flush();
       const one = await count();
       await store.createProject('Second');
-      window.__rePhotoroom.importDemo();
+      store.addFiles(await (await import(photos)).makeDemoFiles(12));
       while (store.itemCount !== 12 || store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
       store.deleteItems([store.allItemsInOrder()[0].id]); // only undo still needs this photo
       await store.flush();
@@ -418,7 +420,7 @@ const scenarios = {
       const whole = store.allItemsInOrder().every((i) => store.getBlob(i.sourceBlobId)?.size && store.getBlob(i.cutoutBlobId)?.size);
       await store.deleteProject(first);
       return { one, two, left, whole, end: await count() };
-    });
+    }, PHOTOS);
     check(result.two === result.one * 2 && result.left === result.one && result.whole && result.end === 0, `wrong photos left: ${JSON.stringify(result)}`);
     return page;
   },

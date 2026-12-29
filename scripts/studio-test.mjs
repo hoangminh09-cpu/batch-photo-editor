@@ -58,7 +58,7 @@ async function open(options = { viewport: { width: 1366, height: 820 } }) {
   /** Starts a tool with a generated photo: demo product n, or a drawn test picture. */
   page.begin = async (tool, n = 0) => {
     await page.evaluate(async ([t, i]) => {
-      const { makeDemoFiles } = await import('./js/demo.js');
+      const { makeDemoFiles } = await import('/scripts/test-photos.js');
       window.done = window.__studio.start(t, [(await makeDemoFiles(12))[i]]);
       if (t !== 'retouch') await window.done;
     }, [tool, n]);
@@ -250,7 +250,7 @@ const scenarios = {
 
     // Automatic cut-outs drop the photo's own shadow but never a grey product.
     const areas = await page.evaluate(async () => {
-      const { makeDemoFiles } = await import('./js/demo.js');
+      const { makeDemoFiles } = await import('/scripts/test-photos.js');
       const { makeCanvas, gaussian } = await import('./js/studio/fx.js');
       const { photoCanvas } = await import('./js/studio/render.js');
       const { start, E } = window.__studio;
@@ -587,7 +587,7 @@ const scenarios = {
 
     // Through the interface: cancel, then run it, compare and apply.
     const small = (w, h) => page.evaluate(async ([a, b]) => {
-      const { makeDemoFiles } = await import('./js/demo.js');
+      const { makeDemoFiles } = await import('/scripts/test-photos.js');
       const { blobToCanvas, canvasBlob } = await import('./js/studio/render.js');
       const { copyCanvas } = await import('./js/studio/fx.js');
       const c = copyCanvas(await blobToCanvas((await makeDemoFiles(1))[0]), a, b);
@@ -823,7 +823,9 @@ const scenarios = {
 
   async offline() {
     const page = await open();
-    await page.evaluate(() => navigator.serviceWorker.ready);
+    // The test photos are not in the offline list, so load them once while online.
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    await page.evaluate(() => import('/scripts/test-photos.js'));
     await page.context().setOffline(true);
     offline = true;
     try {
@@ -864,7 +866,8 @@ const scenarios = {
   async fromBatch() {
     const page = await open();
     await page.goto(`${base}/index.html`);
-    await page.click('#emptyDemo');
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(12)));
     await page.waitForFunction(() => {
       const items = Object.values(window.__rePhotoroom?.store.project?.items || {});
       return items.length === 12 && items.every((i) => i.status === 'ready');

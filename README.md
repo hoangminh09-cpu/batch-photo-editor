@@ -17,7 +17,7 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 
 | Area | What it does |
 | --- | --- |
-| **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), drag & drop of files or folders, and **Try 12 demo photos** to test the batch flow without any files. Up to 250 images per project. |
+| **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), and drag & drop of files or folders. Up to 250 images per project. |
 | **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. For close-ups where the model finds no subject, the background colours are learned from neighbouring photos in the section and removed where they reach the photo's edge; otherwise the whole photo is kept. **Redo cut-out** (select photos, then *More*) runs the model again on existing photos. |
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
 | **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
@@ -58,7 +58,7 @@ The first photo without a plain backdrop asks which model to download:
 
 | Area | What it does |
 | --- | --- |
-| **Start** | Choose or take a photo, drag & drop, or **Try a demo product**. Tool shortcuts, your saved designs, and *Open copy in Studio* in a Batch photo's menu. |
+| **Start** | Choose or take a photo, or drag & drop. Tool shortcuts, your saved designs, and *Open copy in Studio* in a Batch photo's menu. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
 | **Photo tools** | Crop, replace, relight, and **Enhance**: *Clean up with AI* (sharpens, cleans up and enlarges small or blurry photos on the device, with a before / after view), auto colour and instant enlarge 2× / 4×. Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
@@ -99,20 +99,20 @@ python -m http.server 8080
 
 or `npx serve .`, or VS Code's Live Server extension.
 
-### Quick test without files
+### Quick test
 
-**Studio:** open `studio.html`, click **Try a demo product**, then try *Shadow*, *Templates*, *Resize* and *Animate*.
+**Studio:** open `studio.html`, choose a photo, then try *Cut-out*, *Shadow*, *Templates* and *Resize*.
 
 **Batch:**
 
 1. Open the app — on first run an empty batch is created automatically.
-2. Click **Try 12 demo photos**. Twelve generated product photos are imported and cut out automatically.
+2. Add a few product photos. They are cut out automatically.
 3. Click a tile, then in the right-hand panel:
    - **Background** → pick a swatch or a custom colour.
    - **Layers** → *Text*, edit the wording / colour / position.
    - **AI** → click a prompt chip, then click one of the two generated backgrounds.
-4. Press **Apply to all** in the floating bar at the bottom — the look is applied to all 12 photos.
-5. Click **Export** → *Export ZIP* → the browser downloads a ZIP with all 12 rendered images.
+4. Press **Apply to all** in the floating bar at the bottom — the look is applied to every photo.
+5. Click **Export** → *Export ZIP* → the browser downloads a ZIP with all the rendered images.
 6. Reload the page: the project reopens from IndexedDB. Click the logo / **Projects** to see all saved projects.
 
 ---
@@ -238,7 +238,7 @@ re-photoroom/
 ├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
 ├── native/bridge.js    Native features for the mobile apps
 ├── capacitor.config.json, android/, ios/   Native app projects
-├── scripts/            Web build, icons, browser test
+├── scripts/            Web build, icons, browser tests and their photos
 ├── fonts/              Archivo, with its licence
 ├── models/             Cut-out models and ONNX Runtime Web, with licences
 ├── .nojekyll           Tells GitHub Pages to serve files untouched
@@ -253,7 +253,6 @@ re-photoroom/
     ├── model-loader.js   Downloads and starts models, for the workers
     ├── ai.js           Offline procedural background generator (+ swap point for a real API)
     ├── platform.js     Web / phone / native differences: save, share, haptics
-    ├── demo.js         Generates 12 demo product photos as File objects
     ├── zip.js          Minimal ZIP writer (store mode, CRC32) — no dependencies
     ├── db.js           IndexedDB wrapper (projects + binary blobs)
     ├── util.js         Icons, formatting and DOM helpers

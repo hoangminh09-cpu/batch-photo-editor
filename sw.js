@@ -1,9 +1,9 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v7';
+const CACHE = 're-photoroom-v8';
 const SHELL = [
-  './', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './icons/contact-sheet.webp', './models/ort.wasm.bundle.min.js',
+  './', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
   ...['latin', 'latin-ext', 'vietnamese'].map((n) => `./fonts/archivo-${n}.woff2`),
-  ...['ai', 'app', 'db', 'demo', 'fix-cutout', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'merge', 'model-loader', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
+  ...['ai', 'app', 'db', 'fix-cutout', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'merge', 'model-loader', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
   ...['ai-service', 'ai-worker', 'db', 'editor', 'enhance', 'enhance-worker', 'fx', 'inpaint-worker', 'main', 'model', 'panels', 'picker', 'picker-worker', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
 ];
 

@@ -8,8 +8,6 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 /* ---------------------------------------------------------------- home */
 .home { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 28px calc(24px + var(--safe-right)) calc(60px + var(--safe-bottom)) calc(24px + var(--safe-left)); }
 .home-inner { max-width: 1160px; margin: 0 auto; }
-.home .dropzone-inner { grid-template-columns: minmax(0, 1fr) auto; padding-block: clamp(24px, 3.4vw, 44px); }
-.home .dropzone .lead { margin: 12px 0 0; }
 .home-title { font-size: var(--text-lg); letter-spacing: -0.01em; margin: 44px 0 14px; }
 .home-tools { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 24px; }
 .home-tool { display: grid; grid-template-columns: 24px 1fr; column-gap: 14px; row-gap: 1px; align-content: start; text-align: left; padding: 14px 0 16px; border: 0; border-top: 1px solid var(--line-strong); background: none; color: var(--ink); text-decoration: none; transition: border-color var(--fast), box-shadow var(--fast); }

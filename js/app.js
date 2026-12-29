@@ -8,7 +8,6 @@ import {
   subjectBoxSize,
 } from './imageproc.js';
 import { generateScenes, rememberBackground, loadRecentBackgrounds, dataUrlToBlob } from './ai.js';
-import { makeDemoFiles } from './demo.js';
 import {
   native,
   isTouch,
@@ -57,7 +56,6 @@ const store = new BatchStore();
 let view = 'workspace'; // 'workspace' | 'projects'
 let activeTab = 'background';
 let noticeCount = 0;
-let demoBusy = false;
 
 let activeOverlay = null; // { el, dismissible, onClose }
 let openMenuEl = null;
@@ -2056,32 +2054,7 @@ function openImportMenu(anchor) {
     { label: 'Choose photos', icon: 'image', action: pick(fileInput) },
     ...(isTouch ? [{ label: 'Take a photo', icon: 'camera', action: pick(cameraInput) }] : []),
     ...(canPickFolder ? [{ label: 'Choose a folder', icon: 'folder', action: pick(folderInput) }] : []),
-    { sep: true },
-    { label: '12 demo photos', icon: 'sparkles', action: importDemo },
   ]);
-}
-
-async function importDemo() {
-  if (demoBusy) return;
-  demoBusy = true;
-  const btn = $('emptyDemo');
-  if (btn) btn.disabled = true;
-  try {
-    if (view !== 'workspace') {
-      await store.createProject('Untitled batch');
-      view = 'workspace';
-      applyView();
-    }
-    const files = await makeDemoFiles(12);
-    const res = await store.addFiles(files);
-    if (res.added > 0) toast(`Added ${res.added} demo photos. Cutting them out…`, 'success', 2800);
-  } catch (e) {
-    console.error(e);
-    toast(`Could not create demo photos: ${e?.message || e}`, 'danger', 4200);
-  } finally {
-    demoBusy = false;
-    if (btn) btn.disabled = false;
-  }
 }
 
 function fileOfEntry(entry) {
@@ -2368,7 +2341,6 @@ function bindEvents() {
     pendingSectionForImport = null;
     folderInput.click();
   });
-  $('emptyDemo').addEventListener('click', importDemo);
   $('emptyCamera').addEventListener('click', () => {
     pendingSectionForImport = null;
     cameraInput.click();
@@ -2673,7 +2645,6 @@ window.__rePhotoroom = {
   get view() {
     return view;
   },
-  importDemo,
   goBack,
   openExportModal,
   openFocusModal,

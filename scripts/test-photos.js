@@ -1,8 +1,4 @@
-/**
- * Generates a handful of studio-style product photos on plain backgrounds so the
- * batch flow (import -> cutout -> edit -> apply to all -> export) can be tested
- * without picking files from disk.
- */
+/** Draws product photos on plain backgrounds, as input for the browser tests. Not part of the app. */
 
 const DEMO_PRODUCTS = [
   { brand: 'AURA', name: 'Aura Serum', kind: 'bottle', color: '#e8b04a', cap: '#1f2937', ink: '#1f2937' },

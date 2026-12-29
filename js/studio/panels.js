@@ -3,7 +3,6 @@ import { computeCutout } from '../imageproc.js';
 import { clamp, deepClone, uid } from '../util.js';
 import { dataUrlToBlob, generateScenes, loadRecentBackgrounds, rememberBackground } from '../ai.js';
 import { isTouch, saveFiles } from '../platform.js';
-import { makeDemoFiles } from '../demo.js';
 import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, SCENE_PROMPTS, SIZES, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
 import { FONTS, SHAPES, blobToCanvas, canvasBlob, dropCaches, drawDoc, layerBitmap, loadImage, photoCanvas, renderDoc, storeImage } from './render.js';
 import { FILTERS, copyCanvas, extractPalette } from './fx.js';
@@ -197,7 +196,7 @@ async function useScene(s) {
 
 /* ------------------------------------------------------ insert and text */
 const STICKERS = ['⭐', '🔥', '❤️', '✨', '🎁', '🛒', '✅', '⚡', '🌿', '👍', '🎉', '💧'];
-const insertPanel = () => `<div class="tool-grid">${act('photo', 'Photo', 'image')}${isTouch ? act('camera', 'Camera', 'camera') : ''}${act('demo', 'Demo product', 'sparkles')}<button class="tool-btn" data-textstyle="-1">${icon('text', 18)}<span>Text</span></button></div>
+const insertPanel = () => `<div class="tool-grid">${act('photo', 'Photo', 'image')}${isTouch ? act('camera', 'Camera', 'camera') : ''}<button class="tool-btn" data-textstyle="-1">${icon('text', 18)}<span>Text</span></button></div>
   <div class="panel-title" style="margin-top:18px">Shapes</div><div class="tool-grid four">${SHAPES.map((s) => `<button class="tool-btn" data-shape="${s}"><canvas width="44" height="44" data-shapeicon="${s}"></canvas><span>${cap(s)}</span></button>`).join('')}</div>
   <div class="panel-title" style="margin-top:18px">Stickers</div><div class="stickers">${STICKERS.map((s) => `<button data-sticker="${s}">${s}</button>`).join('')}</div>
   <div class="panel-title" style="margin-top:18px">Text styles</div><div class="style-grid">${TEXT_STYLES.map((s, i) => `<button data-textstyle="${i}" aria-label="${s.name}"><canvas width="260" height="120" data-stylepreview="${i}"></canvas></button>`).join('')}</div>
@@ -533,11 +532,6 @@ const ACTIONS = {
   async camera() {
     const files = await pickFiles({ camera: true });
     if (files.length) await E.insertPhotos(files);
-  },
-  async demo() {
-    const all = await makeDemoFiles(12);
-    await E.insertPhotos([all[Math.floor(Math.random() * all.length)]]);
-    await E.removeBackground(E.selected());
   },
   async bgimage() {
     const [f] = await pickFiles();

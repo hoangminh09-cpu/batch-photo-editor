@@ -1,7 +1,6 @@
 /** Studio start-up: home screen, opening designs, and the top bar. */
 import { deepClone, timeAgo, uid, rgbaToHex } from '../util.js';
 import { isTouch, native, setupPlatform } from '../platform.js';
-import { makeDemoFiles } from '../demo.js';
 import { db as batchDb } from '../db.js';
 import { blobToCanvas, preload, storeImage } from './render.js';
 import { newDoc, photoLayer, shapeLayer, textLayer, SIZES } from './model.js';
@@ -174,7 +173,7 @@ async function renderHome() {
   $('home').innerHTML = `<div class="home-inner">
     <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. Nothing is uploaded unless you connect an AI service.</p></div>
       <div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
-        ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}<button class="btn" data-home="demo">Try a demo product</button></div></div></section>
+        ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}</div></div></section>
     <h2 class="home-title">Tools</h2>
     <div class="home-tools">${TOOLS.slice(0, 6).map(toolButton).join('')}</div>
     <details class="all-tools"><summary class="btn">All tools ${icon('chevronDown', 15)}</summary><div class="home-tools">${TOOLS.slice(6).map(toolButton).join('')}</div></details>
@@ -316,7 +315,6 @@ function bind() {
     else if (d.open) (await openDesign(d.open)) || toast('That design could not be opened', 'danger');
     else if (d.dmenu) designMenu(b, d.dmenu);
     else if (d.home === 'service') connectDialog();
-    else if (d.home === 'demo') await start('shadows', [(await makeDemoFiles(12))[Math.floor(Math.random() * 12)]]);
     else if (d.home) {
       const files = await pickFiles({ multiple: d.home === 'photo', camera: d.home === 'camera' });
       if (files.length) await start('open', files);
