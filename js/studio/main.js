@@ -22,7 +22,7 @@ const TOOLS = [
   ['retouch', 'Retouch', 'Paint away what you do not want', 'brush'],
   ['expand', 'Expand', 'Continue the picture outwards', 'expand'],
   ['resize', 'Resize', `${SIZES.length} social and shop sizes`, 'layout'],
-  ['enhance', 'Image enhancer', 'Enlarge 2× and sharpen', 'star'],
+  ['enhance', 'Image enhancer', 'Sharpen and clean up with AI', 'star'],
   ['templates', 'Templates', 'Ready-made product layouts', 'layers'],
   ['collage', 'Collage', 'Combine 2 to 9 photos', 'shapes'],
   ['animate', 'Product animator', 'Turn a photo into a video', 'play'],
@@ -72,11 +72,7 @@ async function start(tool, files) {
     setTab('resize');
   } else if (tool === 'resize') setTab('resize');
   else if (tool === 'enhance') {
-    await E.upscaleLayer(photo(), 2);
-    const l = photo();
-    const k = Math.min(2, 4096 / Math.max(ed.doc.w, ed.doc.h));
-    await E.resizeTo(ed.doc.w * k, ed.doc.h * k, 'fit');
-    await E.enhance(l);
+    if (await E.openEnhance(photo())) await E.resizeTo(photo().iw, photo().ih, 'fit');
   } else if (tool === 'templates') {
     await cut();
     setTab('templates');

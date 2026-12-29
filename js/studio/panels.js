@@ -95,8 +95,8 @@ function editPanel() {
     out.push(group('Quick actions', `<div class="tool-grid">
       ${l.maskId ? act('restorebg', 'Restore background', 'retry') : act('removebg', 'Remove background', 'scissors', 'hot')}
       ${act('cutout', 'Edit cutout', 'brush')}${act('retouch', 'Retouch', 'sparkles')}${act('crop', 'Crop', 'crop')}${act('replace', 'Replace', 'image')}
-      ${act('enhance', 'Auto enhance', 'star')}${act('relight', f.gain ? 'Relight: on' : 'Relight', 'sun', f.gain ? 'hot' : '')}${act('up2', 'Enlarge 2×', 'expand')}${act('up4', 'Enlarge 4×', 'expand')}</div>
-      <p class="hint">Enlarge resamples and sharpens. It is not AI and cannot add missing detail.</p>`));
+      ${act('aienhance', 'AI enhance', 'star')}${act('enhance', 'Auto colour', 'sliders')}${act('relight', f.gain ? 'Relight: on' : 'Relight', 'sun', f.gain ? 'hot' : '')}${act('up2', 'Enlarge 2×', 'expand')}${act('up4', 'Enlarge 4×', 'expand')}</div>
+      <p class="hint">AI enhance cleans up small, blurry or noisy photos on this device. First use downloads up to 20 MB, and it can take a few minutes on a phone. Enlarge is instant, but adds no detail.</p>`));
   }
   if (l.type === 'text') {
     const fonts = [...Object.keys(FONTS), ...brand.fonts.map((x) => x.name)];
@@ -453,6 +453,7 @@ const ACTIONS = {
   restorebg: (l) => E.restoreBackground(l),
   cutout: (l) => E.openCutout(l),
   retouch: (l) => E.openRetouch(l),
+  aienhance: (l) => E.openEnhance(l),
   crop: (l) => E.openCrop(l),
   async replace(l) {
     const [f] = await pickFiles();

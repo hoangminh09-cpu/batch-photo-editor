@@ -19,6 +19,7 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | --- | --- |
 | **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), drag & drop of files or folders, and **Try 12 demo images** to test the batch flow without any files. Up to 250 images per project. |
 | **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. For close-ups where the model finds no subject, the background colours are learned from neighbouring photos in the section and removed where they reach the photo's edge; otherwise the whole photo is kept. **Redo cut-out** (photo menu or selection bar) runs the model again on existing photos. |
+| **Fix cut-out** | In a photo's menu: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
 | **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
 | **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
 | **Layout** | Center / original placement, inset padding, fit / fill, rotation, flip, and output size (per-photo original, subject bounding box, or fixed custom W×H). |
@@ -47,6 +48,10 @@ The first photo without a plain backdrop asks which model to download:
 - If a phone runs out of memory with Best, the page may reload; the app then switches to Basic. *Redo cut-out* lets you choose again.
 - Licences are in `models/LICENSES.txt`. `scripts/slim-model.py` shows how the published model was changed to need a third of the memory with the same output.
 
+**Tap to erase / restore** uses SlimSAM-77 (14 MB, Apache-2.0), downloaded at the first tap. It looks at the photo once (several seconds), then each tap takes under a second. `scripts/slim-picker.py` shows how its memory was cut from 2.5 GB to about 0.23 GB. If it cannot run, taps select by colour.
+
+**AI enhance** in Studio uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
+
 ---
 
 ## Studio features
@@ -54,9 +59,9 @@ The first photo without a plain backdrop asks which model to download:
 | Area | What it does |
 | --- | --- |
 | **Start** | Choose or take a photo, drag & drop, or **Try a demo product**. Tool shortcuts, your saved designs, and *Open a copy in Studio* in a Batch photo's menu. |
-| **Cut-out** | Background remover, plus an editor with erase / restore brushes and tap-to-erase / tap-to-restore. |
+| **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
-| **Photo tools** | Crop, replace, auto enhance, relight, enlarge 2× / 4×, adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
+| **Photo tools** | Crop, replace, **AI enhance** (sharpens, cleans up and enlarges small or blurry photos on the device, with a before / after view), auto colour, relight, instant enlarge 2× / 4×, adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
 | **Shadows** | Soft, hard, floating and 2D, with direction, spread, hardness and colour. |
 | **Background** | Colours, gradients, own images, and scenes painted offline from a prompt. |
 | **Insert and text** | Photos, shapes, stickers, text styles, curved text, text backgrounds. |
@@ -229,6 +234,7 @@ re-photoroom/
 ├── index.html          App shell (static markup, loads ./styles.css and ./js/app.js)
 ├── styles.css          Complete light-theme UI incl. responsive/mobile layout
 ├── studio.html, studio.css   Studio page
+├── tool.css            Full-screen photo tools, used by both pages
 ├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
 ├── native/bridge.js    Native features for the mobile apps
 ├── capacitor.config.json, android/, ios/   Native app projects
@@ -243,6 +249,8 @@ re-photoroom/
     ├── merge.js        Combines edits made to one batch in two tabs
     ├── imageproc.js    Canvas pipeline: cut-out, render composite, presets, layer defaults
     ├── matte*.js       On-device cut-out model: choice, download, worker
+    ├── fix-cutout.js   Opens the cut-out editor from Batch
+    ├── model-loader.js   Downloads and starts models, for the workers
     ├── ai.js           Offline procedural background generator (+ swap point for a real API)
     ├── platform.js     Web / phone / native differences: save, share, haptics
     ├── demo.js         Generates 12 demo product photos as File objects
@@ -257,6 +265,8 @@ re-photoroom/
         ├── model.js    Layers, sizes, templates, text styles
         ├── render.js   Draws a design: shadows, text, shapes, effects
         ├── fx.js, inpaint-worker.js   Pixel effects and retouch fill
+        ├── enhance.js, enhance-worker.js   AI enhance
+        ├── picker.js, picker-worker.js   Finds what was tapped
         ├── video.js    Motions and recording
         ├── ai-service.js   Optional AI service
         └── db.js       Its own IndexedDB, separate from Batch
@@ -303,11 +313,12 @@ Point it at your own backend / image-generation API, return the same shape, and 
 
 ## Known limits of the browser demo
 
-- **Cut-outs are not perfect.** Hair, fur, glass and products the same colour as their background can lose detail. Fix them in Studio with *Edit cutout*.
+- **Cut-outs are not perfect.** Hair, fur, glass and products the same colour as their background can lose detail. Fix them with *Fix cut-out* in Batch or *Edit cutout* in Studio.
 - **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
 - **Studio removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Edit cutout* to erase the rest.
 - **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.
-- **Upscale is resampling,** not AI super-resolution — labels are honest about this in the export dialog.
+- **AI enhance redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo. Large photos are reduced to 0.8 megapixels for the model, so it helps sharp ones little.
+- **Upscale in Batch export is resampling,** not AI super-resolution — labels are honest about this in the export dialog.
 - **Data lives in this browser only.** Clearing site data removes projects; there is no cloud sync or account.
 
 ## License / attribution

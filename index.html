@@ -11,6 +11,7 @@
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="re:Photoroom" />
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./tool.css" />
   </head>
   <body>
     <div id="app">
@@ -92,6 +93,8 @@
         </div>
       </div>
 
+      <div id="tool" class="tool hidden" role="dialog" aria-modal="true"></div>
+      <div id="busy" class="busy hidden" role="status"><div><i class="spinner spinner-dark"></i><span></span></div></div>
       <div id="modalRoot"></div>
       <div id="toasts" class="toasts" aria-live="polite"></div>
 

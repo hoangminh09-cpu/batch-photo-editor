@@ -15,3 +15,11 @@ export const MODELS = {
   },
   small: { side: 320, logits: false, parts: [{ file: 'u2netp.onnx', size: 4574861 }] },
 };
+/** For AI enhance in Studio. */
+export const ENHANCER = { parts: [{ file: 'realesr-general-x4v3.onnx', size: 4866420 }] };
+/** For tapping on things in the cutout editor. */
+export const PICKER = {
+  side: 1024,
+  encoder: [{ file: 'slimsam-77-encoder.onnx', size: 9878781 }],
+  decoder: [{ file: 'slimsam-77-decoder.onnx', size: 4903810 }],
+};

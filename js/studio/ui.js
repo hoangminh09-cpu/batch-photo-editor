@@ -126,8 +126,11 @@ export function pickFiles({ accept, multiple = false, camera = false } = {}) {
   });
 }
 
-/** Blocks the page with a spinner while `work` runs. Errors become toasts; resolves undefined then. */
-export async function busy(label, work) {
+/**
+ * Blocks the page with a spinner while `work` runs. Errors become toasts; resolves
+ * undefined then. With quiet, errors are left to the caller.
+ */
+export async function busy(label, work, { quiet = false } = {}) {
   const el = $('busy');
   el.querySelector('span').textContent = label;
   el.classList.remove('hidden');
@@ -136,6 +139,7 @@ export async function busy(label, work) {
   try {
     return await work((text) => (el.querySelector('span').textContent = text));
   } catch (e) {
+    if (quiet) throw e;
     console.warn(e);
     toast(e?.message || 'Something went wrong', 'danger', 6000);
     return undefined;

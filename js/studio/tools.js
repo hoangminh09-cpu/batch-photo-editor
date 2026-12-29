@@ -1,8 +1,11 @@
-/** Full-screen pixel tools: Edit cutout, Retouch and Crop. */
+/** Full-screen pixel tools: Edit cutout, Retouch, AI enhance and Crop. */
 import { clamp } from '../util.js';
-import { isTouch } from '../platform.js';
+import { isTouch, keepAwake } from '../platform.js';
+import { pickedAlpha, releaseCanvas } from '../imageproc.js';
+import { enhancedSize, enhancePhoto } from './enhance.js';
+import { openPicker, pickerSaved } from './picker.js';
 import { copyCanvas, floodMask, inpaint, makeCanvas } from './fx.js';
-import { $, busy, icon } from './ui.js';
+import { $, busy, icon, toast } from './ui.js';
 
 const HISTORY = isTouch ? 4 : 10;
 let active = null;
@@ -10,7 +13,7 @@ export const toolOpen = () => !!active;
 export const cancelTool = () => active?.close(null);
 
 /** Shared shell: header, zoomable canvas, controls. Resolves with close(value). */
-function openTool(title, width, height, controls, setup) {
+function openTool(title, width, height, controls, setup, maxView = 1400) {
   return new Promise((resolve) => {
     const el = $('tool');
     el.innerHTML = `<header class="tool-head"><button class="btn ghost" data-t="cancel">Cancel</button><h2>${title}</h2>
@@ -20,7 +23,7 @@ function openTool(title, width, height, controls, setup) {
     el.classList.remove('hidden');
     const stage = el.querySelector('.tool-stage');
     const canvas = el.querySelector('canvas');
-    const k = Math.min(1, 1400 / Math.max(width, height));
+    const k = Math.min(1, maxView / Math.max(width, height));
     canvas.width = Math.round(width * k);
     canvas.height = Math.round(height * k);
     const view = { zoom: 1, x: 0, y: 0, fit: 1 };
@@ -171,7 +174,7 @@ function stroke(ctx, a, b, size, softness = 0) {
 }
 
 /** Resolves to the new mask canvas, 'none' (keep the whole photo) or null when cancelled. */
-export function editCutout(src, mask, makeAuto) {
+export async function editCutout(src, mask, makeAuto) {
   const W = src.width;
   const H = src.height;
   const full = () => {
@@ -182,22 +185,49 @@ export function editCutout(src, mask, makeAuto) {
   let cur = mask ? copyCanvas(mask, W, H) : full();
   let untouched = !mask;
   const history = [];
-  let mode = 'erase';
+  let mode = 'smartErase';
   let last = null;
   const long = Math.max(W, H);
+  let picker = null;
 
-  return openTool(
+  const out = await openTool(
     'Edit cutout', W, H,
-    `${seg([['erase', 'Erase'], ['restore', 'Restore'], ['smartErase', 'Tap to erase'], ['smartRestore', 'Tap to restore']], mode)}
-     <div class="tool-row">${slider('tSize', 'Brush size', 1, 100, 25)}${slider('tSoft', 'Soft edge', 0, 100, 20)}${slider('tTol', 'Tap sensitivity', 2, 80, 22)}</div>
-     <div class="tool-row"><button class="btn sm" id="tAuto">Original cutout</button><button class="btn sm" id="tNone">No cutout</button><p class="hint">Pinch or scroll to zoom. “Tap” modes select everything nearby with a similar colour.</p></div>`,
+    `${seg([['smartErase', 'Tap to erase'], ['smartRestore', 'Tap to restore'], ['erase', 'Erase'], ['restore', 'Restore']], mode)}
+     <div class="tool-row" data-for="tap"><button class="btn sm" id="tLess" disabled>Smaller area</button><button class="btn sm" id="tMore" disabled>Larger area</button><p class="hint tool-status" role="status"></p></div>
+     <div class="tool-row hidden" data-for="colour">${slider('tTol', 'Tap sensitivity', 2, 80, 22)}</div>
+     <div class="tool-row hidden" data-for="brush">${slider('tSize', 'Brush size', 1, 100, 25)}${slider('tSoft', 'Soft edge', 0, 100, 20)}</div>
+     <div class="tool-row"><button class="btn sm" id="tAuto">Original cutout</button><button class="btn sm" id="tNone">No cutout</button><p class="hint">Pinch or scroll to zoom.</p></div>`,
     (api) => {
       const { ctx, canvas } = api;
       const size = () => ((+api.$('#tSize').value / 100) ** 1.6 * 0.35 + 0.004) * long;
       const smart = () => mode.startsWith('smart');
       cursorRing(api, () => (smart() ? 0 : size()));
       const undoBtn = api.$('[data-t="undo"]');
+      const status = (text) => active === api && (api.$('.tool-status').textContent = text);
+      const tapHint = () => (mode === 'smartErase' ? 'Tap what should go, such as the floor.' : 'Tap a part that is missing.');
+      let byColour = false; // the model cannot run here
+      let picking = false;
+      let choice = null; // the last tap: its areas and the one in use
+      const setChoice = (c) => {
+        choice = c;
+        api.$('#tLess').disabled = !(c?.at > 0);
+        api.$('#tMore').disabled = !(c && c.at < c.list.length - 1);
+      };
+      const showControls = () => {
+        const now = !smart() ? 'brush' : byColour ? 'colour' : 'tap';
+        api.el.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== now));
+      };
+      picker = openPicker(src, (text) => status(text || tapHint()));
+      status(tapHint());
+      pickerSaved().then((saved) => {
+        if (active !== api) return;
+        // Getting ready now saves waiting at the first tap, but a download waits until it is needed.
+        if (saved) picker.start().catch(() => {});
+        else status(`${tapHint()} The first tap downloads up to 29 MB, once.`);
+      });
+
       const snapshot = () => {
+        setChoice(null);
         history.push([copyCanvas(cur), untouched]);
         if (history.length > HISTORY) history.shift();
         undoBtn.disabled = false;
@@ -214,6 +244,13 @@ export function editCutout(src, mask, makeAuto) {
         ctx.drawImage(src, 0, 0, canvas.width, canvas.height);
         ctx.globalAlpha = 1;
       };
+      const combine = (layer, how) => {
+        const c = cur.getContext('2d');
+        c.globalCompositeOperation = how;
+        c.drawImage(layer, 0, 0);
+        c.globalCompositeOperation = 'source-over';
+        api.redraw();
+      };
       const paint = (a, b) => {
         const c = cur.getContext('2d');
         c.globalCompositeOperation = mode === 'erase' ? 'destination-out' : 'source-over';
@@ -222,53 +259,117 @@ export function editCutout(src, mask, makeAuto) {
         c.globalCompositeOperation = 'source-over';
         api.redraw();
       };
-      api.onDown = (p) => {
-        snapshot();
-        if (smart()) {
-          const area = floodMask(src, p.x, p.y, +api.$('#tTol').value);
-          const c = cur.getContext('2d');
-          c.globalCompositeOperation = mode === 'smartErase' ? 'destination-out' : 'source-over';
-          c.drawImage(area, 0, 0);
-          c.globalCompositeOperation = 'source-over';
-          api.redraw();
-          return;
+      let pixels = null;
+      const applyArea = (area, at, erase) => {
+        pixels ||= src.getContext('2d').getImageData(0, 0, W, H);
+        const alpha = pickedAlpha(pixels, area, at, erase);
+        const layer = makeCanvas(W, H);
+        const img = new ImageData(W, H);
+        for (let p = 0; p < alpha.length; p++) img.data[p * 4 + 3] = alpha[p];
+        layer.getContext('2d').putImageData(img, 0, 0);
+        combine(layer, erase ? 'destination-in' : 'source-over');
+        releaseCanvas(layer);
+      };
+      const tap = async (p) => {
+        if (picking || p.x < 0 || p.y < 0 || p.x >= W || p.y >= H) return;
+        const erase = mode === 'smartErase';
+        if (!byColour) {
+          picking = true;
+          const find = () => picker.pick(p.x, p.y);
+          let found = null;
+          try {
+            found = picker.ready() ? await find() : await busy('Finding what you tapped…', find, { quiet: true });
+          } catch (e) {
+            if (active !== api) return;
+            console.info('Tap to select failed:', e.message);
+            toast(e.message === 'DOWNLOAD' ? 'The model could not be downloaded, so taps select by colour this time.' : 'The model could not run here, so taps select by colour.', 'warning', 6000);
+            byColour = true;
+            showControls();
+          } finally {
+            picking = false;
+          }
+          if (active !== api) return;
+          if (!byColour) {
+            if (!found.list.length) return status('Nothing found there. Try another spot, or the brush.');
+            snapshot();
+            const point = { x: p.x / W, y: p.y / H };
+            applyArea(found.list[found.best], point, erase);
+            setChoice({ list: found.list, at: found.best, point, erase });
+            return status('Not right? Try a smaller or larger area, or tap again.');
+          }
         }
+        snapshot();
+        return combine(floodMask(src, p.x, p.y, +api.$('#tTol').value), erase ? 'destination-out' : 'source-over');
+      };
+      const resize = (step) => () => {
+        if (!choice || picking) return;
+        cur = copyCanvas(history.at(-1)[0]);
+        applyArea(choice.list[choice.at + step], choice.point, choice.erase);
+        setChoice({ ...choice, at: choice.at + step });
+      };
+      api.$('#tLess').onclick = resize(-1);
+      api.$('#tMore').onclick = resize(1);
+      let moved = 0;
+      api.onDown = (p, e) => {
         last = p;
+        moved = 0;
+        api.from = [e.clientX, e.clientY];
+        if (smart()) return;
+        snapshot();
         paint(p, p);
       };
-      api.onMove = (p) => {
-        if (smart() || !last) return;
+      api.onMove = (p, e) => {
+        if (!last) return;
+        moved = Math.max(moved, Math.hypot(e.clientX - api.from[0], e.clientY - api.from[1]));
+        if (smart()) return;
         paint(last, p);
         last = p;
       };
-      api.onUp = () => (last = null);
+      api.onUp = () => {
+        const p = last;
+        last = null;
+        if (p && smart() && moved < 12) tap(p);
+      };
       api.onUndo = () => {
-        if (!history.length) return;
+        if (!history.length || picking) return;
         [cur, untouched] = history.pop();
+        setChoice(null);
         undoBtn.disabled = !history.length;
         api.redraw();
       };
       api.onAbort = () => {
         last = null;
-        api.onUndo();
+        if (!smart()) api.onUndo();
       };
-      api.onDone = () => api.close(untouched ? 'none' : cur);
-      bindSeg(api, (m) => (mode = m));
+      api.onDone = () => picking || api.close(untouched ? 'none' : cur);
+      bindSeg(api, (m) => {
+        mode = m;
+        setChoice(null);
+        showControls();
+        if (picker.ready()) status(tapHint());
+      });
       api.$('#tNone').onclick = () => {
+        if (picking) return;
         snapshot();
         cur = full();
         untouched = true;
         api.redraw();
       };
       api.$('#tAuto').onclick = async () => {
+        if (picking) return;
+        picker.rest(); // makes room for the cut-out model
         const auto = await busy('Finding the subject…', makeAuto);
-        if (!auto || active !== api) return;
+        if (active !== api) return;
+        status(tapHint());
+        if (!auto) return;
         snapshot();
         cur = copyCanvas(auto, W, H);
         api.redraw();
       };
     },
   );
+  picker.rest();
+  return out;
 }
 
 /** Paint over something and it is replaced with its surroundings. Resolves to a canvas or null. */
@@ -340,6 +441,109 @@ export function retouch(source) {
       api.onDone = () => api.close(src === source ? null : src);
     },
   );
+}
+
+/** Runs the AI enhancer, then compares before and after. Resolves to a canvas or null. */
+export async function aiEnhance(source) {
+  const { w: W, h: H } = enhancedSize(source.width, source.height);
+  const after = makeCanvas(W, H);
+  const stopper = new AbortController();
+  const allowSleep = await keepAwake();
+  const out = await openTool(
+    'AI enhance', W, H,
+    `<div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div><div class="progress-track"><div class="progress-fill"></div></div>
+      <p class="hint">Runs on this device. Keep this page open.</p></div>
+    <div class="enhance-result hidden"><div class="tool-row">${slider('tStrength', 'Strength', 0, 100, 70)}</div>
+      <p class="hint">Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div>`,
+    (api) => {
+      const { ctx, canvas } = api;
+      const done = api.$('[data-t="done"]');
+      const text = api.$('.enhance-status span');
+      let split = null; // while it runs, finished tiles replace the photo
+      done.disabled = true;
+      api.$('[data-t="undo"]').classList.add('hidden');
+      const strength = () => +api.$('#tStrength').value / 100;
+      api.redraw = () => {
+        const { width: w, height: h } = canvas;
+        const x = split === null ? 0 : split * w;
+        ctx.clearRect(0, 0, w, h);
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(source, 0, 0, w, h);
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(x, 0, w - x, h);
+        ctx.clip();
+        // A cut-out needs its old pixels cleared first, or they would show at soft edges.
+        if (split !== null && strength() === 1) ctx.clearRect(x, 0, w - x, h);
+        ctx.globalAlpha = strength();
+        ctx.drawImage(after, 0, 0, w, h);
+        ctx.restore();
+        if (split === null) return;
+        const px = w / canvas.getBoundingClientRect().width; // one screen pixel
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(x - px, 0, 2 * px, h);
+        ctx.font = `600 ${13 * px}px Archivo, sans-serif`;
+        ctx.textBaseline = 'middle';
+        for (const [label, side] of [['Before', -1], ['After', 1]]) {
+          const tw = ctx.measureText(label).width + 16 * px;
+          const tx = side < 0 ? x - tw - 8 * px : x + 8 * px;
+          ctx.fillStyle = 'rgba(0,0,0,.65)';
+          ctx.fillRect(tx, 10 * px, tw, 24 * px);
+          ctx.fillStyle = '#fff';
+          ctx.fillText(label, tx + 8 * px, 22 * px);
+        }
+      };
+      api.onLayout = () => split !== null && api.redraw();
+      api.onDown = api.onMove = (p) => {
+        if (split === null) return;
+        split = clamp(p.x / W, 0, 1);
+        api.redraw();
+      };
+      api.$('#tStrength').oninput = () => api.redraw();
+      api.onDone = () => {
+        const a = strength();
+        if (a === 0) return api.close(null);
+        if (a < 1) {
+          const c = copyCanvas(source, W, H);
+          const x = c.getContext('2d');
+          x.globalAlpha = a;
+          x.drawImage(after, 0, 0);
+          releaseCanvas(after);
+          return api.close(c);
+        }
+        return api.close(after);
+      };
+      const show = ({ download, done: n, total, left }) => {
+        if (active !== api) return;
+        const pct = n ? (n / total) * 100 : download || 0;
+        api.$('.enhance-run .progress-fill').style.width = `${pct}%`;
+        if (!n) text.textContent = download < 100 ? `Loading the model: ${download}%` : 'Starting…';
+        else {
+          text.textContent = `Enhancing: ${Math.round(pct)}%${n < total ? `, about ${left < 60 ? `${Math.max(1, Math.round(left))} s` : `${Math.ceil(left / 60)} min`} left` : ''}`;
+          api.redraw();
+        }
+      };
+      enhancePhoto(source, after, show, stopper.signal).then(
+        () => {
+          if (active !== api) return;
+          split = 0.5;
+          done.disabled = false;
+          api.$('.enhance-run').classList.add('hidden');
+          api.$('.enhance-result').classList.remove('hidden');
+          dispatchEvent(new Event('resize')); // the controls changed height
+        },
+        (e) => {
+          if (active !== api) return;
+          toast(e.message, 'danger', 6000);
+          api.close(null);
+        },
+      );
+    },
+    2048,
+  );
+  stopper.abort();
+  allowSleep();
+  return out;
 }
 
 const RATIOS = [['free', 'Free'], ['1', '1:1'], ['0.8', '4:5'], ['0.75', '3:4'], ['1.3333', '4:3'], ['1.7778', '16:9'], ['0.5625', '9:16']];

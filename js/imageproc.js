@@ -272,6 +272,41 @@ export async function cutoutLikeOthers(sourceBlob, refs, { maxSide = CUTOUT_SIDE
   });
 }
 
+/** The cut-out for a mask made by hand: a canvas whose alpha covers the whole photo. */
+export const cutoutFromMask = (sourceBlob, mask, { maxSide = CUTOUT_SIDE } = {}) =>
+  cutOut(sourceBlob, maxSide, async ({ width, height }) => {
+    const c = makeCanvas(width, height);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(mask, 0, 0, width, height);
+    const { data } = ctx.getImageData(0, 0, width, height);
+    releaseCanvas(c);
+    return { alpha: Uint8Array.from({ length: width * height }, (_, p) => data[p * 4 + 3]), method: 'manual' };
+  });
+
+/**
+ * Full-size alpha for an area the user tapped. With `rest`, it is the alpha of
+ * everything else instead. Either way the edge is pulled slightly inwards, so no
+ * rim of the removed part stays. Only the piece under the tap (x and y from 0 to 1)
+ * counts: the model sometimes adds a similar-looking part of the product elsewhere.
+ */
+export function pickedAlpha(img, { alpha, side }, { x, y }, rest) {
+  const a = alpha.slice();
+  const speck = side * side * 0.0015;
+  const at = Math.min(side - 1, Math.floor(y * side)) * side + Math.min(side - 1, Math.floor(x * side));
+  const { best } = largestPatch((p) => alpha[p] > 127, side, side);
+  const keep = (patch) => (alpha[at] ? patch.includes(at) : patch.length >= Math.min(speck, best));
+  const fill = (inside, value, stays) =>
+    eachPatch(inside, side, side, (patch) => {
+      if (!stays(patch)) for (const p of patch) a[p] = value;
+      return 0;
+    });
+  fill((p) => alpha[p] > 127, 0, keep);
+  fill((p) => alpha[p] <= 127, 255, (hole) => hole.length >= speck);
+  if (rest) for (let p = 0; p < a.length; p++) a[p] = 255 - a[p];
+  return refineMask(img, { alpha: a, side });
+}
+
 /** Decodes the photo, applies the alpha that find() returns, and measures the result. */
 async function cutOut(sourceBlob, maxSide, find) {
   const bmp = await acquireImage(sourceBlob);

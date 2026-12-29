@@ -3,66 +3,11 @@
  * this site and the photo never leaves the device. Closing the worker is the only
  * way to give the model's memory back, so matte.js does that when it is idle.
  */
-import * as ort from '../models/ort.wasm.bundle.min.js';
-import { CACHE, MODELS, RUNTIME } from './matte-models.js';
+import { openModel, ort } from './model-loader.js';
+import { MODELS } from './matte-models.js';
 
 let session = null;
 let spec = null;
-
-/** Downloads the parts into one buffer. Finished parts are kept, so a dropped connection resumes. */
-async function load(parts, onBytes) {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.size, 0));
-  const cache = await self.caches?.open(CACHE).catch(() => null);
-  let at = 0;
-  for (const { file, size } of parts) {
-    const url = new URL(`../models/${file}`, import.meta.url).href;
-    const saved = await cache?.match(url).catch(() => null);
-    const res = saved || (await fetch(url).catch(() => null));
-    if (!res?.ok) throw new Error('DOWNLOAD');
-    let got = 0;
-    const reader = res.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read().catch(() => ({ failed: true }));
-      if (done) break;
-      if (!value || got + value.length > size) {
-        got = -1;
-        break;
-      }
-      out.set(value, at + got);
-      got += value.length;
-      onBytes(value.length);
-    }
-    if (got !== size) {
-      await cache?.delete(url).catch(() => {});
-      throw new Error('DOWNLOAD');
-    }
-    if (!saved) await cache?.put(url, new Response(out.slice(at, at + size))).catch(() => {});
-    at += size;
-  }
-  return out;
-}
-
-async function start(name) {
-  spec = MODELS[name];
-  const total = [...RUNTIME, ...spec.parts].reduce((n, p) => n + p.size, 0);
-  let done = 0;
-  let shown = -1;
-  const onBytes = (n) => {
-    done += n;
-    const pct = Math.floor((done / total) * 100);
-    if (pct !== shown) self.postMessage({ progress: (shown = pct) });
-  };
-  ort.env.logLevel = 'error';
-  ort.env.wasm.numThreads = 1; // more threads need special headers that GitHub Pages cannot send
-  ort.env.wasm.wasmBinary = (await load(RUNTIME, onBytes)).buffer;
-  const model = await load(spec.parts, onBytes);
-  session = await ort.InferenceSession.create(model, {
-    executionProviders: ['wasm'],
-    enableCpuMemArena: false,
-    enableMemPattern: false,
-    graphOptimizationLevel: 'basic', // the higher levels need more memory and are no faster here
-  });
-}
 
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
@@ -85,7 +30,8 @@ async function run(rgba) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.start) {
-      await start(data.start);
+      spec = MODELS[data.start];
+      session = await openModel(spec.parts, (progress) => self.postMessage({ progress }));
       self.postMessage({ ready: true });
     } else {
       const alpha = await run(data.rgba);

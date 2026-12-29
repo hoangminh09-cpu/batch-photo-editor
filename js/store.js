@@ -715,6 +715,19 @@ export class BatchStore extends EventTarget {
     item.cutoutMethod = res.method;
   }
 
+  /** Uses a cut-out made by hand; { whole: true } uses the whole photo. One undo step. */
+  setManualCutout(id, res) {
+    const item = this.project?.items[id];
+    if (item?.status !== 'ready') return false;
+    this.pushHistory();
+    if (res.whole) Object.assign(item, { cutoutOk: false, cutoutBlobId: null, cutoutBox: null, cutoutCoverage: 0, cutoutMethod: 'manual' });
+    else this._setCutout(item, res);
+    this.emit({ ids: [id], panel: true, history: true });
+    this.scheduleSave();
+    this.scheduleThumbnail();
+    return true;
+  }
+
   /** Second try for close-ups, once the rest of the batch shows what the background looks like. */
   async _cutCloseUps(ids) {
     const pid = this.project?.id;
@@ -727,7 +740,7 @@ export class BatchStore extends EventTarget {
       const at = order.indexOf(id);
       const refs = order
         .map((other, i) => ({ item: this.project.items[other], far: Math.abs(i - at) }))
-        .filter(({ item: o }) => o?.cutoutOk && ['plain', 'model'].includes(o.cutoutMethod))
+        .filter(({ item: o }) => o?.cutoutOk && ['plain', 'model', 'manual'].includes(o.cutoutMethod))
         .sort((m, n) => m.far - n.far)
         .slice(0, 4)
         .map(({ item: o }) => ({ source: this.blobs.get(o.sourceBlobId), cutout: this.blobs.get(o.cutoutBlobId) }))

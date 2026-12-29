@@ -104,6 +104,9 @@ function stop() {
   worker = loaded = null;
 }
 
+/** Gives the model's memory back now, unless it is in use. */
+export const releaseModel = () => working || stop();
+
 const request = (message, transfer = []) =>
   new Promise((ok, fail) => {
     worker.onmessage = ({ data }) => {

@@ -8,7 +8,7 @@ import { applyTemplate, fitText, mainSubject, photoLayer, resizeDoc, scaleLayer 
 import {
   blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, layerBitmap, layoutText, loadImage, photoCanvas, preload, renderDoc, storeImage,
 } from './render.js';
-import { cropTool, editCutout, retouch } from './tools.js';
+import { aiEnhance, cropTool, editCutout, retouch } from './tools.js';
 import { $, busy, closeModal, esc, openModal, toast } from './ui.js';
 
 export const ed = { doc: null, sel: null, zoom: 1, px: 0, py: 0, css: 1, listeners: [] };
@@ -586,6 +586,21 @@ export async function openRetouch(l) {
     layer.srcId = await storePhoto(out);
     await refresh();
     commit();
+  });
+}
+
+/** Resolves to true if the photo was changed. */
+export async function openEnhance(l) {
+  const src = await loadImage(l.srcId);
+  const out = await aiEnhance(src);
+  const layer = layerById(l.id);
+  if (!out || !layer) return undefined;
+  return busy('Applying…', async () => {
+    layer.srcId = await storePhoto(out);
+    Object.assign(layer, { iw: out.width, ih: out.height });
+    await refresh();
+    commit();
+    return true;
   });
 }
 

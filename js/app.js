@@ -545,6 +545,10 @@ async function refreshStage() {
 
 /** Android back button. Returns false when the app should go to the background. */
 function goBack() {
+  if (editingCutout()) {
+    cutoutEditor.cancelTool();
+    return true;
+  }
   if (openMenuEl) closeMenu();
   else if (activeOverlay) (activeOverlay.requestClose || closeOverlay)();
   else if (editorOpen()) closeEditor();
@@ -2137,6 +2141,26 @@ async function redoCutouts(ids) {
   if (n) toast(`Cutting out ${n} photo${n === 1 ? '' : 's'} again`, 'info', 2600);
 }
 
+let cutoutEditor = null; // loaded on first use
+const editingCutout = () => !!cutoutEditor?.toolOpen();
+
+async function fixCutout(id) {
+  const item = store.project?.items[id];
+  const pid = store.project?.id;
+  const source = store.getBlob(item?.sourceBlobId);
+  if (!source) return;
+  try {
+    cutoutEditor ||= await import('./fix-cutout.js');
+  } catch {
+    toast('The cut-out editor could not be loaded. Check your connection and try again.', 'danger', 5000);
+    return;
+  }
+  const res = await cutoutEditor.fixCutout(source, item.cutoutOk ? store.getBlob(item.cutoutBlobId) : null);
+  if (!res) return;
+  if (store.project?.id === pid && store.setManualCutout(id, res)) toast(`Cut-out updated${undoHint}`, 'success', 2600);
+  else toast('This photo changed in the meantime, so the cut-out was not saved.', 'warning', 5000);
+}
+
 function openTileMenu(anchor, id) {
   const item = store.project?.items[id];
   if (!item) return;
@@ -2188,6 +2212,7 @@ function openTileMenu(anchor, id) {
       },
     },
     { label: 'Duplicate', icon: 'duplicate', action: () => store.duplicateItem(id) },
+    { label: 'Fix cut-out', icon: 'brush', disabled: item.status !== 'ready', action: () => fixCutout(id) },
     { label: 'Redo cut-out', icon: 'scissors', disabled: item.status === 'processing', action: () => redoCutouts([id]) },
     { sep: true },
     {
@@ -2560,7 +2585,7 @@ function bindEvents() {
     if (!isFileDrag(e)) return;
     e.preventDefault();
     dragDepth++;
-    if (activeOverlay) return;
+    if (activeOverlay || editingCutout()) return;
     dropOverlay.classList.remove('hidden');
   });
   window.addEventListener('dragover', (e) => {
@@ -2582,7 +2607,7 @@ function bindEvents() {
     e.preventDefault();
     dragDepth = 0;
     dropOverlay.classList.add('hidden');
-    if (activeOverlay) return;
+    if (activeOverlay || editingCutout()) return;
     let items = [];
     try {
       items = await readDroppedItems(e.dataTransfer);
@@ -2598,6 +2623,10 @@ function bindEvents() {
 
   /* ---- keyboard shortcuts */
   window.addEventListener('keydown', (e) => {
+    if (editingCutout()) {
+      if (e.key === 'Escape') cutoutEditor.cancelTool();
+      return;
+    }
     if (e.key === 'Escape') {
       if (openMenuEl) {
         closeMenu();

@@ -315,6 +315,7 @@ const scenarios = {
     await page.click('#tool [data-mode="smartErase"]');
     const cb = await page.locator('#tool canvas').boundingBox();
     await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.45);
+    await page.waitForSelector('#tool [data-t="undo"]:enabled', { timeout: 60000 });
     await page.shot('cutout');
     const before = await page.layer();
     await page.click('#tool [data-t="done"]');
@@ -512,6 +513,188 @@ const scenarios = {
     await page.fits('phone tool');
     await page.evaluate(() => window.__studio.goBack());
     await page.waitForSelector('#tool', { state: 'hidden' });
+    return page;
+  },
+
+  /** AI enhance: better than resampling, no seams, keeps transparency, can be cancelled. */
+  async aiEnhance() {
+    const page = await open();
+    const r = await page.evaluate(async () => {
+      const { enhancePhoto, enhancedSize } = await import('./js/studio/enhance.js');
+      const { copyCanvas, makeCanvas, upscale } = await import('./js/studio/fx.js');
+      const sharp = makeCanvas(800, 640);
+      const x = sharp.getContext('2d');
+      x.fillStyle = '#e9e4da';
+      x.fillRect(0, 0, 800, 640);
+      x.fillStyle = '#20253a';
+      x.beginPath();
+      x.arc(400, 320, 250, 0, 7);
+      x.fill();
+      x.fillStyle = '#f3c33c';
+      x.font = '800 130px Arial';
+      x.textAlign = 'center';
+      x.fillText('STAR 7', 400, 365);
+      const low = copyCanvas(sharp, 400, 320);
+      const out = makeCanvas(800, 640);
+      const steps = [];
+      const t = performance.now();
+      await enhancePhoto(low, out, (p) => steps.push(p), new AbortController().signal);
+      const ms = performance.now() - t;
+      const px = (c, w = 800, h = 640) => c.getContext('2d').getImageData(0, 0, w, h).data;
+      const ref = px(sharp);
+      const err = (c) => px(c).reduce((n, v, i) => n + (v - ref[i]) ** 2, 0) / ref.length;
+      // Tile borders lie on flat backdrop at the top: any seam would show there.
+      const flat = out.getContext('2d').getImageData(20, 8, 760, 20).data;
+      let lo = 255;
+      let hi = 0;
+      for (let i = 0; i < flat.length; i += 4) {
+        lo = Math.min(lo, flat[i]);
+        hi = Math.max(hi, flat[i]);
+      }
+      // A cut-out: a light disc on nothing must not get a dark rim.
+      const disc = makeCanvas(160, 160);
+      const d = disc.getContext('2d');
+      d.fillStyle = '#f0e8d8';
+      d.arc(80, 80, 50, 0, 7);
+      d.fill();
+      const cut = makeCanvas(320, 320);
+      await enhancePhoto(disc, cut, () => {}, new AbortController().signal);
+      const c = px(cut, 320, 320);
+      let darkest = 255;
+      for (let i = 0; i < c.length; i += 4) if (c[i + 3] > 128) darkest = Math.min(darkest, c[i]);
+      return { ms, ai: err(out), plain: err(copyCanvas(low, 800, 640)), old: err(upscale(low, 2)), range: hi - lo, last: steps.at(-1), corner: c[3], darkest, sizes: [enhancedSize(600, 400), enhancedSize(1536, 2048), enhancedSize(3000, 2000)], url: out.toDataURL() };
+    });
+    if (SHOTS) await writeFile(join(SHOTS, 'enhanced.png'), Buffer.from(r.url.split(',')[1], 'base64'));
+    console.log(`  enhance: error ${r.ai.toFixed(1)}, resampled ${r.plain.toFixed(1)}, old enlarge ${r.old.toFixed(1)}; ${Math.round(r.ms)} ms`);
+    check(r.ai < r.plain * 0.7 && r.ai < r.old * 0.7, 'AI enhance is no better than resampling');
+    check(r.range < 6, `seams between tiles (${r.range})`);
+    check(r.last.done === r.last.total, 'some tiles are missing');
+    check(r.corner === 0 && r.darkest > 200, `cut-out: corner ${r.corner}, rim ${r.darkest}`);
+    check(JSON.stringify(r.sizes.map((s) => s.w)) === '[1200,1536,3000]', `sizes ${JSON.stringify(r.sizes)}`);
+
+    // Through the interface: cancel, then run it, compare and apply.
+    const small = (w, h) => page.evaluate(async ([a, b]) => {
+      const { makeDemoFiles } = await import('./js/demo.js');
+      const { blobToCanvas, canvasBlob } = await import('./js/studio/render.js');
+      const { copyCanvas } = await import('./js/studio/fx.js');
+      const c = copyCanvas(await blobToCanvas((await makeDemoFiles(1))[0]), a, b);
+      window.done = window.__studio.start('enhance', [new File([await canvasBlob(c)], 'small.png')]);
+    }, [w, h]);
+    await small(400, 400);
+    await page.waitForFunction(() => /Enhancing/.test(document.querySelector('.enhance-status')?.innerText));
+    check(await page.isDisabled('#tool [data-t="done"]'), 'Done must wait for the result');
+    await page.shot('enhance-running');
+    await page.click('#tool [data-t="cancel"]');
+    await page.evaluate(() => window.done);
+    check((await page.doc()).w === 400 && (await page.doc()).layers[0].iw === 400, 'cancel must not change the design');
+    await page.evaluate(() => window.__studio.showHome());
+    await small(300, 300);
+    await page.waitForSelector('.enhance-result:not(.hidden)', { timeout: 60000 });
+    const b = await page.locator('#tool canvas').boundingBox();
+    await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.5, { steps: 3 });
+    await page.mouse.up();
+    await page.shot('enhance-compare');
+    await page.click('#tool [data-t="done"]');
+    await page.evaluate(() => window.done);
+    await page.idle();
+    const d = await page.doc();
+    check(d.w === 600 && d.layers[0].iw === 600, `the enhanced photo was not applied (${d.w}, ${d.layers[0].iw})`);
+
+    // On a cut-out layer, the cut-out stays.
+    await page.click('[data-act="removebg"]');
+    await page.idle();
+    const { maskId } = await page.layer();
+    await page.click('[data-act="aienhance"]');
+    await page.waitForSelector('.enhance-result:not(.hidden)', { timeout: 90000 });
+    await page.locator('#tStrength').fill('50');
+    await page.click('#tool [data-t="done"]');
+    await page.idle();
+    const l = await page.layer();
+    check(maskId && l.maskId === maskId && l.iw === 1200, 'enhancing lost the cut-out');
+    await page.shot('enhance-cutout');
+    return page;
+  },
+
+  /** Batch: tap the floor in a photo that was kept whole, and it goes; undo brings it back. */
+  async tapToFix() {
+    const page = await open();
+    await page.goto(`${base}/index.html`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.evaluate(async () => {
+      const c = document.createElement('canvas');
+      c.width = 900;
+      c.height = 1200;
+      const x = c.getContext('2d');
+      for (let i = 0; i < 120; i++) {
+        x.fillStyle = `hsl(${28 + (i % 4) * 3} 45% ${50 + ((i * 7) % 5) * 5}%)`; // grain, so one colour is not enough
+        x.fillRect(0, i * 10, 900, 10);
+      }
+      x.fillStyle = '#23242e';
+      x.beginPath();
+      [[0, 0], [250, 0], [900, 260], [900, 1200], [0, 1200]].forEach((p) => x.lineTo(...p));
+      x.fill();
+      x.fillStyle = '#e8e8f0';
+      x.fillRect(0, 700, 900, 22);
+      const { store } = window.__rePhotoroom;
+      const file = new File([await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92))], 'close-up.jpg', { type: 'image/jpeg' });
+      await store.addFiles([file]);
+    });
+    const item = () => page.evaluate(() => { const { doc, ...i } = Object.values(window.__rePhotoroom.store.project.items)[0]; return i; });
+    await page.waitForFunction(() => Object.values(window.__rePhotoroom.store.project.items)[0]?.status === 'ready', null, { timeout: 60000 });
+    // Start from the whole photo, whatever the model made of the drawing.
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.setManualCutout(Object.keys(store.project.items)[0], { whole: true }); });
+    const edit = async () => {
+      await page.locator('.tile-menu-btn').first().click();
+      await page.click('.menu-item:has-text("Fix cut-out")');
+      await page.waitForSelector('#tool canvas');
+    };
+    const tap = async (fx, fy) => {
+      const b = await page.locator('#tool canvas').boundingBox();
+      await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
+      await page.waitForSelector('#tool [data-t="undo"]:enabled', { timeout: 60000 });
+    };
+    await edit();
+    check((await page.innerText('.tool-status')).includes('MB'), 'the download size should be announced');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('#tool', { state: 'hidden' });
+    check(!(await item()).cutoutOk, 'closing must not change the photo');
+    await edit();
+    await tap(0.85, 0.06);
+    await page.shot('tap-to-fix');
+    await page.click('#tool [data-t="done"]');
+    await page.waitForFunction(() => Object.values(window.__rePhotoroom.store.project.items)[0].cutoutOk);
+    const alpha = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const i = Object.values(store.project.items)[0];
+      const b = await createImageBitmap(store.getBlob(i.cutoutBlobId));
+      const c = document.createElement('canvas');
+      c.width = 900;
+      c.height = 1200;
+      const x = c.getContext('2d');
+      x.drawImage(b, 0, 0, 900, 1200);
+      const at = (px, py) => x.getImageData(px, py, 1, 1).data[3];
+      const d = x.getImageData(0, 0, 900, 1200).data;
+      let soft = 0;
+      for (let i = 3; i < d.length; i += 4) soft += d[i] > 5 && d[i] < 250;
+      return { soft: soft / 1080000, floor: [at(890, 10), at(500, 20), at(860, 215)], product: [at(100, 60), at(400, 100), at(860, 280), at(450, 710), at(20, 1180), at(880, 1180)] };
+    });
+    check(alpha.floor.every((a) => a < 15) && alpha.product.every((a) => a > 240) && alpha.soft < 0.01, `one tap on the floor: ${JSON.stringify(alpha)}`);
+    await page.idle();
+    await page.click('#btnUndo');
+    check(!(await item()).cutoutOk, 'undo should bring the whole photo back');
+    await page.click('#btnRedo');
+    check((await item()).cutoutOk && (await item()).cutoutMethod === 'manual', 'redo should cut it again');
+
+    // The second time it is ready without a tap; a tap on the hole puts the floor back.
+    await edit();
+    await page.waitForFunction(() => document.querySelector('.tool-status').textContent.startsWith('Tap what'), null, { timeout: 60000 });
+    check(!(await page.innerText('.tool-status')).includes('MB'), 'the model should be saved by now');
+    await page.click('#tool [data-mode="smartRestore"]');
+    await tap(0.85, 0.06);
+    await page.click('#tool [data-t="undo"]');
+    await page.click('#tool [data-t="cancel"]');
     return page;
   },
 
