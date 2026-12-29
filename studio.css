@@ -1,6 +1,5 @@
 /* Studio page. Shares tokens and controls with styles.css. */
-body { display: flex; flex-direction: column; height: 100dvh; }
-.topbar { flex: 0 0 auto; }
+body { display: flex; flex-direction: column; height: 100dvh; padding-top: var(--topbar-h); }
 body[data-view='home'] .editor, body[data-view='home'] .editor-only,
 body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: none; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }

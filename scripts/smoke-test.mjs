@@ -9,6 +9,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { chromium, devices, webkit } from 'playwright-core';
+import { topEdge } from './top-edge.js';
 
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
@@ -486,11 +487,14 @@ const scenarios = {
     check(await page.isVisible('#installHint'), 'the install hint should show in Safari');
     await page.shot('11-iphone');
     await page.noOverflow('iphone');
+    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `empty batch: ${await page.evaluate(topEdge)}`);
     await page.tap('#installHintClose');
     await importDemo(page);
     await page.locator('.tile').first().tap();
+    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `photo selected: ${await page.evaluate(topEdge)}`);
     await page.tap('[data-tabbar="edit"]');
     await page.waitForSelector('.stage-canvas canvas');
+    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `editing: ${await page.evaluate(topEdge)}`);
     await page.tap('[data-preset="pastelBlue"]');
     await page.tap('[data-tab="adjust"]');
     const pixel = () => page.evaluate(() => document.querySelector('.stage-canvas canvas').getContext('2d').getImageData(3, 3, 1, 1).data[0]);

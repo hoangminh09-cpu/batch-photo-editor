@@ -1,7 +1,8 @@
 /* Full-screen photo tools, used by Studio and by Batch's "Fix cut-out". */
 /* -------------------------------------------------- full-screen tools */
 .tool { position: fixed; inset: 0; z-index: 80; background: #1c1c1c; color: #fff; display: flex; flex-direction: column; }
-.tool-head { display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left)); }
+/* Sticky and solid for the same reason as .topbar: it keeps iOS from blurring the top. */
+.tool-head { position: sticky; top: 0; background: #1c1c1c; display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left)); }
 .tool-head h2 { flex: 1; text-align: center; font-size: var(--text-lg); margin: 0; }
 .tool-head .btn.ghost, .tool-head .icon-btn { color: #fff; }
 .tool-head .btn.ghost:hover, .tool-head .icon-btn:hover:not(:disabled) { background: #383838; color: #fff; }

@@ -84,12 +84,17 @@ svg { flex: 0 0 auto; }
 ::-webkit-scrollbar-thumb { background: #bcbcbc; border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: #8f8f8f; border: 2px solid transparent; background-clip: padding-box; }
 
-#app { height: 100%; display: flex; flex-direction: column; }
+#app { height: 100%; display: flex; flex-direction: column; padding-top: var(--topbar-h); }
 
 /* ------------------------------------------------------------- Top bar */
+/* iOS 26 and later blur the top of a Home Screen app, unless a fixed or sticky bar with a
+   solid colour spans the top edge. So this bar stays fixed, full width and opaque. */
 .topbar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
   height: var(--topbar-h);
-  flex: 0 0 var(--topbar-h);
   background: var(--surface);
   border-bottom: 1px solid var(--line);
   display: flex;

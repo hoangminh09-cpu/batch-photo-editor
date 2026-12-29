@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { chromium, devices } from 'playwright-core';
+import { topEdge } from './top-edge.js';
 
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
@@ -497,9 +498,14 @@ const scenarios = {
     const page = await open(pixel);
     await page.shot('phone-home');
     await page.fits('phone home');
+    const top = async (where, colour) => check((await page.evaluate(topEdge)) === colour, `${where}: ${await page.evaluate(topEdge)}`);
+    await top('home', 'rgb(255, 255, 255)');
+    await page.evaluate(() => document.querySelector('#home').scrollTo(0, 200));
+    await top('home, scrolled', 'rgb(255, 255, 255)');
     await page.begin('shadows', 0);
     await page.shot('phone-editor');
     await page.fits('phone editor');
+    await top('editor', 'rgb(255, 255, 255)');
     check(await page.isVisible('#btnExport'), 'Export must be reachable on a phone');
     const rail = await page.evaluate(() => { const r = document.querySelector('#rail'); return [r.children.length, r.scrollWidth <= r.clientWidth]; });
     check(rail[0] === 5 && rail[1], `all five tabs should fit: ${rail}`);
@@ -524,6 +530,7 @@ const scenarios = {
     await page.locator('[data-act="cutout"]').tap();
     await page.shot('phone-cutout');
     await page.fits('phone tool');
+    await top('tool', 'rgb(28, 28, 28)');
     await page.evaluate(() => window.__studio.goBack());
     await page.waitForSelector('#tool', { state: 'hidden' });
     return page;
