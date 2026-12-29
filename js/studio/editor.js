@@ -1,5 +1,6 @@
 /** The design editor: canvas interaction, history, saving and image operations. Panels are in panels.js. */
 import { handoff } from '../handoff.js';
+import { rubberPan } from '../rubber.js';
 import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
@@ -119,6 +120,11 @@ let nextShape = null; // the size an edit is about to give the design
 /** Runs an edit that shows on the design itself, see handoff.js. */
 export const editing = (label, work) => busy(label, work, { over: () => handoff($('frame'), canvas, { label }) });
 
+const pan = rubberPan(placeFrame);
+function placeFrame() {
+  $('frame').style.transform = `translate(${pan.x + ed.ox}px, ${pan.y + ed.oy}px)`;
+}
+
 export function layoutStage() {
   if (!ed.doc || !stage.clientWidth) return;
   const doc = nextShape || ed.doc;
@@ -144,10 +150,9 @@ export function layoutStage() {
   const h = doc.h * ed.css;
   const mx = Math.max(0, (w - stage.clientWidth) / 2 + 80);
   const my = Math.max(0, (h - stage.clientHeight) / 2 + 80);
-  ed.px = clamp(ed.px, -mx, mx);
-  ed.py = clamp(ed.py, -my, my);
-  const frame = $('frame');
-  Object.assign(frame.style, { width: `${w}px`, height: `${h}px`, transform: `translate(${ed.px + ed.ox}px, ${ed.py + ed.oy}px)` });
+  ({ x: ed.px, y: ed.py } = pan.limit(ed.px, ed.py, mx, my));
+  Object.assign($('frame').style, { width: `${w}px`, height: `${h}px` });
+  placeFrame();
   const cap = isTouch ? 1000 : 1400;
   const scale = Math.min(ed.css * Math.min(2, devicePixelRatio || 1), cap / Math.max(doc.w, doc.h));
   const cw = Math.max(1, Math.round(doc.w * scale));
@@ -262,6 +267,12 @@ function snapMove(l) {
 function bindStage() {
   const pts = new Map();
   let g = null; // current gesture
+  /** Holds the picture under the finger. For a pan it may then go past its limits. */
+  const hold = (free) => {
+    const past = pan.hold(free);
+    ed.px += past.x;
+    ed.py += past.y;
+  };
   const two = () => {
     const [a, b] = [...pts.values()];
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x) };
@@ -291,10 +302,12 @@ function bindStage() {
     document.activeElement?.blur?.();
     stage.setPointerCapture(e.pointerId);
     pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size === 1) hold(false);
     const p = toDoc(e);
     if (pts.size === 2) {
       const l = selected();
       g = l && !l.locked && g?.kind !== 'pan' ? { kind: 'pinch', from: two(), start: deepClone(l) } : { kind: 'zoom', from: two(), zoom: ed.zoom };
+      if (g.kind === 'zoom') hold(true);
       guides([], []);
       return;
     }
@@ -306,6 +319,7 @@ function bindStage() {
       return;
     }
     if (e.button === 1 || e.altKey) {
+      hold(true);
       g = { kind: 'pan', x: e.clientX, y: e.clientY, px: ed.px, py: ed.py };
       return;
     }
@@ -313,7 +327,10 @@ function bindStage() {
     if (l && l.id !== ed.sel) {
       select(l.id);
       emit('pick');
-    } else if (!l) select(null);
+    } else if (!l) {
+      select(null);
+      hold(true);
+    }
     g = l ? { kind: 'move', start: deepClone(l), p, moved: false } : { kind: 'pan', x: e.clientX, y: e.clientY, px: ed.px, py: ed.py };
   });
 
@@ -366,6 +383,7 @@ function bindStage() {
 
   const end = (e) => {
     if (!pts.delete(e.pointerId)) return;
+    if (pts.size < 2 && pan.release()) layoutStage();
     if (pts.size) {
       g = null; // one finger left of a pinch: do not jump
       return;

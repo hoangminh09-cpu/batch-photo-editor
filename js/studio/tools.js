@@ -2,6 +2,7 @@
 import { clamp } from '../util.js';
 import { handoff } from '../handoff.js';
 import { isTouch, keepAwake } from '../platform.js';
+import { rubberPan } from '../rubber.js';
 import { pickedAlpha, releaseCanvas } from '../imageproc.js';
 import { enhancedSize, enhancePhoto } from './enhance.js';
 import { openPicker, pickerSaved } from './picker.js';
@@ -28,16 +29,20 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
     canvas.width = Math.round(width * k);
     canvas.height = Math.round(height * k);
     const view = { zoom: 1, x: 0, y: 0, fit: 1 };
+    const place = () => {
+      canvas.style.transform = `translate(${pan.x}px, ${pan.y}px)`;
+      api.hand?.fit();
+    };
+    const pan = rubberPan(place);
     const layout = () => {
       const r = stage.getBoundingClientRect();
       view.fit = Math.min((r.width - 32) / width, (r.height - 32) / height);
       const s = view.fit * view.zoom;
       const mx = Math.max(0, (width * s - r.width) / 2 + 60);
       const my = Math.max(0, (height * s - r.height) / 2 + 60);
-      view.x = clamp(view.x, -mx, mx);
-      view.y = clamp(view.y, -my, my);
-      Object.assign(canvas.style, { width: `${width * s}px`, height: `${height * s}px`, transform: `translate(${view.x}px, ${view.y}px)` });
-      api.hand?.fit();
+      Object.assign(view, pan.limit(view.x, view.y, mx, my));
+      Object.assign(canvas.style, { width: `${width * s}px`, height: `${height * s}px` });
+      place();
       api.onLayout?.();
     };
     const api = {
@@ -89,8 +94,12 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
         if (drawing) api.onAbort?.();
         drawing = false;
         pinch = { ...mid(), zoom: view.zoom };
+        const past = pan.hold(true); // it may go past its limits
+        view.x += past.x;
+        view.y += past.y;
       } else if (pts.size === 1) {
         drawing = true;
+        pan.hold(false); // so the stroke lands under the finger
         api.onDown?.(api.point(e), e);
       }
     };
@@ -108,8 +117,10 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
       } else if (drawing) api.onMove?.(api.point(e), e);
     };
     stage.onpointerup = stage.onpointercancel = (e) => {
-      pts.delete(e.pointerId);
-      if (pts.size < 2) pinch = null;
+      if (pts.delete(e.pointerId) && pts.size < 2) {
+        pinch = null;
+        if (pan.release()) layout();
+      }
       if (drawing) {
         drawing = false;
         api.onUp?.(e);

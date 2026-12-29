@@ -27,6 +27,7 @@ import {
   keepAwake,
   setupPlatform,
 } from './platform.js';
+import { band, unband } from './rubber.js';
 import { reviewChoice } from './matte.js';
 import {
   svgIcon,
@@ -677,21 +678,22 @@ function bindPhoneGestures() {
   compactQuery.addEventListener('change', closeEditor);
 
   // Drag the sheet down by its header. Past halfway, or with a flick, it closes; otherwise it goes back.
+  // Upwards it gives a little, like a rubber band.
   const sideways = window.matchMedia('(orientation: landscape) and (max-height: 560px)'); // the sheet is a side panel then
-  let drag = null; // { y: finger, shift: how far the sheet is down, speed: px per ms, time }
+  let drag = null; // { y: finger, shift: how far the finger took it down, speed: px per ms, time }
   inspector.addEventListener('touchstart', (e) => {
     if (e.touches.length > 1 || !e.target.closest('.insp-head') || !editorOpen()) return;
-    const shift = sideways.matches ? 0 : new DOMMatrix(getComputedStyle(inspector).transform).m42;
-    drag = { y: e.touches[0].clientY, shift, speed: 0, time: e.timeStamp };
+    const at = sideways.matches ? 0 : new DOMMatrix(getComputedStyle(inspector).transform).m42;
+    drag = { y: e.touches[0].clientY, shift: at < 0 ? unband(at) : at, speed: 0, time: e.timeStamp };
   }, { passive: true });
   inspector.addEventListener('touchmove', (e) => {
     if (!drag) return;
     const y = e.touches[0].clientY;
     drag.speed = (y - drag.y) / Math.max(1, e.timeStamp - drag.time);
-    drag.shift = Math.max(0, drag.shift + y - drag.y);
+    drag.shift += y - drag.y;
     drag.y = y;
     drag.time = e.timeStamp;
-    if (!sideways.matches) Object.assign(inspector.style, { transition: 'none', transform: `translateY(${drag.shift}px)` });
+    if (!sideways.matches) Object.assign(inspector.style, { transition: 'none', transform: `translateY(${drag.shift < 0 ? band(drag.shift) : drag.shift}px)` });
   }, { passive: true });
   const release = (e) => {
     if (!drag) return;
@@ -700,7 +702,7 @@ function bindPhoneGestures() {
     Object.assign(inspector.style, { transition: '', transform: '' });
     if (e.type === 'touchcancel') return;
     const flick = shift > 20 && speed > 0.4 && e.timeStamp - time < 80;
-    if (flick || shift > (sideways.matches ? 50 : inspector.offsetHeight / 2)) closeEditor();
+    if (flick || shift > (sideways.matches ? 50 : (innerHeight - inspector.offsetTop) / 2)) closeEditor();
   };
   inspector.addEventListener('touchend', release);
   inspector.addEventListener('touchcancel', release);

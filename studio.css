@@ -133,7 +133,7 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 @media (max-width: 899px) {
   .editor { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 40dvh auto; }
   .design-stage { order: 1; }
-  .side-panel { order: 2; border: 0; border-top: 1px solid var(--line); padding: 12px 16px 24px; overscroll-behavior: contain; }
+  .side-panel { order: 2; border: 0; border-top: 1px solid var(--line); padding: 12px 16px 24px; }
   .rail { order: 3; flex-direction: row; padding: 0 6px var(--safe-bottom); }
   .rail button { flex: 1 1 0; min-width: 0; }
   .rail button.active::after { left: 10px; right: 10px; top: 0; bottom: auto; width: auto; height: 3px; }

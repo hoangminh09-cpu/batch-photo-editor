@@ -105,6 +105,64 @@ async function open(options = { viewport: { width: 1366, height: 820 } }) {
   return page;
 }
 
+/** For the rubber band scenarios: sends touches, and pulls things past their end. */
+async function pulling(page) {
+  const cdp = await page.context().newCDPSession(page);
+  await page.evaluate(() => { for (const t of ['touchstart', 'touchmove', 'touchend']) document.addEventListener(t, () => { window.touches = (window.touches || 0) + 1; }, { capture: true, passive: true }); });
+  /** Sends a touch and waits until the page has had it, as a finger is never faster than the screen. */
+  const touch = async (type, ...points) => {
+    const had = await page.evaluate(() => window.touches || 0);
+    await cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([x, y], id) => ({ x, y, id })) });
+    await page.waitForFunction((n) => (window.touches || 0) > n, had, { timeout: 1500 }).catch(() => {});
+  };
+  const band = (p) => {
+    const over = Math.max(0, Math.abs(p) - 12);
+    return (Math.sign(p) * 64 * over) / (over + 150);
+  };
+  /** Where the content of a list, or a picture, is now. */
+  const at = (sel) => page.evaluate((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.left, r.top]; }, sel);
+  /** Every position on the way back, until it is still. */
+  const settle = (sel) => page.evaluate((s) => new Promise((done) => {
+    const el = document.querySelector(s);
+    const all = [];
+    let same = 0;
+    requestAnimationFrame(function step() {
+      const r = el.getBoundingClientRect();
+      const last = all.at(-1);
+      all.push([r.left, r.top]);
+      same = last && last[0] === r.left && last[1] === r.top ? same + 1 : 0;
+      if (same > 12) done(all);
+      else requestAnimationFrame(step);
+    });
+  }), sel);
+  /** Pulls something past its end and lets go: it must follow the formula, then return without a jump or overshoot. */
+  const pull = async (name, sel, [x, y], [dx, dy], { slop = 0, fingers = 1 } = {}) => {
+    const axis = dx ? 0 : 1;
+    const points = (p) => Array.from({ length: fingers }, (_, i) => [x + dx * p + i * 60, y + dy * p]);
+    const home = (await at(sel))[axis];
+    await touch('touchStart', ...points(0));
+    const steps = 20;
+    let low = 0;
+    let high = 0;
+    for (let i = 1; i <= steps; i++) {
+      await touch('touchMove', ...points(i / steps));
+      const moved = (await at(sel))[axis] - home;
+      // Up to `slop` steps go to telling a pull from a tap and finding its direction.
+      [low, high] = [i, i - slop].map((n) => band((n / steps) * (dx || dy)));
+      check(Math.min(Math.abs(moved - low), Math.abs(moved - high)) < 1.5 || (Math.abs(moved) <= Math.abs(low) + 1 && Math.abs(moved) >= Math.abs(high) - 1), `${name}: moved ${moved.toFixed(1)} px at step ${i}, not ${low.toFixed(1)}`);
+    }
+    const far = (await at(sel))[axis] - home;
+    check(Math.abs(far) > 25 && Math.abs(far) < 64, `${name}: pulled only ${far} px`);
+    const [path] = await Promise.all([settle(sel), touch('touchEnd')]);
+    const back = path.map((p) => (p[axis] - home) * Math.sign(far));
+    check(Math.abs(back.at(-1)) < 0.01, `${name}: stayed ${back.at(-1)} px off`);
+    check(back.every((v, i) => v > -0.01 && (!i || v <= back[i - 1] + 0.01)), `${name}: did not go straight back: ${back.map((v) => v.toFixed(1))}`);
+    return far;
+  };
+  const scroll = (sel, where) => page.evaluate(([s, w]) => { const e = document.querySelector(s); e.scrollTo(w, w); }, [sel, where]);
+  return { cdp, touch, band, at, settle, pull, scroll };
+}
+
 const scenarios = {
   async effects() {
     const page = await open();
@@ -698,6 +756,178 @@ const scenarios = {
     await top('tool', 'rgb(11, 11, 11)', 'rgb(11, 11, 11)');
     await page.evaluate(() => window.__studio.goBack());
     await page.waitForSelector('#tool', { state: 'hidden' });
+    return page;
+  },
+
+  /** Rubber banding: a list gives a little past its end and springs back, on both ends. */
+  async rubber() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open(pixel);
+    const { cdp, touch, at, settle, pull, scroll } = await pulling(page);
+    await pull('home, top', '.home-inner', [200, 300], [0, 300], { slop: 2 });
+    await scroll('#home', 9999);
+    await pull('home, bottom', '.home-inner', [200, 600], [0, -300], { slop: 2 });
+    // One swipe that scrolls to the end and carries on.
+    await page.evaluate(() => { const h = document.querySelector('#home'); h.scrollTop = 100; });
+    await touch('touchStart', [200, 300]);
+    for (let i = 1; i <= 20; i++) await touch('touchMove', [200, 300 + i * 18]);
+    const joined = await page.evaluate(() => [document.querySelector('#home').scrollTop, parseFloat(document.querySelector('.home-inner').style.translate.split(' ')[1])]);
+    check(joined[0] === 0 && joined[1] > 20 && joined[1] < 64, `a swipe past the top: ${joined}`);
+    // Caught on its way back, it stays under the finger.
+    await touch('touchEnd');
+    await page.waitForTimeout(70);
+    await touch('touchStart', [200, 300]);
+    const caught = [];
+    for (let i = 0; i < 4; i++) {
+      await page.waitForTimeout(40);
+      caught.push((await at('.home-inner'))[1]);
+    }
+    check(new Set(caught).size === 1, `a finger should hold the list: ${caught}`);
+    await touch('touchEnd');
+    await settle('.home-inner');
+    check(await page.evaluate(() => !document.querySelector('.home-inner').style.translate), 'nothing should be left on the list');
+    // A flick that rolls into the end.
+    await page.evaluate(() => { const h = document.querySelector('#home'); h.scrollTop = h.scrollHeight - h.clientHeight - 250; });
+    await page.waitForTimeout(200);
+    const rolled = page.evaluate(() => new Promise((done) => {
+      const el = document.querySelector('.home-inner');
+      const all = [];
+      const until = performance.now() + 2500;
+      requestAnimationFrame(function step() {
+        all.push(parseFloat(el.style.translate.split(' ')[1]) || 0);
+        if (performance.now() < until) requestAnimationFrame(step);
+        else done(all);
+      });
+    }));
+    await touch('touchStart', [200, 700]);
+    for (let i = 1; i <= 8; i++) {
+      await page.waitForTimeout(14);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: 700 - i * 30 }] });
+    }
+    await touch('touchEnd');
+    const roll = await rolled;
+    check(Math.min(...roll) < -3 && Math.min(...roll) > -26 && Math.max(...roll) <= 0 && !roll.at(-1), `a flick into the end: ${Math.min(...roll)} to ${Math.max(...roll)}`);
+
+    // The editor: its panel, a sideways row, and the picture itself.
+    await page.begin('remove', 3);
+    await page.evaluate(async () => {
+      const { rememberBackground } = await import('./js/ai.js');
+      for (let i = 0; i < 12; i++) {
+        const c = Object.assign(document.createElement('canvas'), { width: 64, height: 64 });
+        const x = c.getContext('2d');
+        x.fillStyle = `hsl(${i * 30} 40% 60%)`;
+        x.fillRect(0, 0, 64, 64);
+        rememberBackground({ id: `scene${i}`, prompt: `scene ${i}`, dataUrl: c.toDataURL() });
+      }
+    });
+    await page.tab('background');
+    await page.click('[data-bgtab="scenes"]');
+    await page.waitForSelector('.recent-row');
+    const panel = await page.locator('#panel').boundingBox();
+    await scroll('#panel', 0);
+    await pull('panel, top', '#panel > :first-child', [200, panel.y + 40], [0, 260], { slop: 2 });
+    // The panel can be drawn again under the finger.
+    await touch('touchStart', [200, panel.y + 40]);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', [200, panel.y + 40 + i * 15]);
+    await page.evaluate(async () => (await import('./js/studio/panels.js')).renderPanel());
+    await touch('touchEnd');
+    await page.waitForTimeout(700);
+    check(await page.evaluate(() => [...document.querySelector('#panel').children].every((c) => !c.style.translate)), 'a panel drawn again during a pull stayed off');
+    await page.locator('.recent-row').scrollIntoViewIfNeeded();
+    const row = await page.locator('.recent-row').boundingBox();
+    if (await page.evaluate(() => { const r = document.querySelector('.recent-row'); return r.scrollWidth > r.clientWidth + 1; })) {
+      await pull('recent row, start', '.recent-row > :first-child', [row.x + 40, row.y + 25], [280, 0], { slop: 3 });
+      await scroll('.recent-row', 9999);
+      await pull('recent row, end', '.recent-row > :first-child', [row.x + 340, row.y + 25], [-280, 0], { slop: 3 });
+    } else check(false, 'the recent row should overflow in this test');
+    // A value slider at the top of a panel moves the value, not the panel.
+    await page.evaluate(() => window.__studio.E.select(window.__studio.ed.doc.layers.at(-1).id));
+    await page.tab('edit');
+    await page.evaluate(() => { for (const d of document.querySelectorAll('#panel details')) d.open = true; });
+    const range = await page.evaluate(() => {
+      const p = document.querySelector('#panel');
+      const r = p.querySelector('input[type=range]');
+      p.scrollTop = 0;
+      const b = r.getBoundingClientRect();
+      return { x: b.left, y: b.top + b.height / 2, w: b.width, seen: b.bottom < p.getBoundingClientRect().bottom };
+    });
+    if (range.seen) {
+      await touch('touchStart', [range.x + 20, range.y]);
+      for (let i = 1; i <= 10; i++) await touch('touchMove', [range.x + 20 + i * 15, range.y + i * 3]);
+      check(await page.evaluate(() => [...document.querySelector('#panel').children].every((c) => !c.style.translate)), 'a value slider pulled the panel');
+      await touch('touchEnd');
+    }
+    // With Reduce Motion, everything stops at its end.
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.evaluate(() => { document.querySelector('#panel').scrollTop = 0; });
+    const first = await at('#panel > :first-child');
+    await touch('touchStart', [200, panel.y + 40]);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', [200, panel.y + 40 + i * 25]);
+    check(String(await at('#panel > :first-child')) === String(first), 'Reduce Motion should keep a list still');
+    await touch('touchEnd');
+    return page;
+  },
+
+  /** The same for a picture that is dragged around, by touch and by mouse. */
+  async rubberPhoto() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open(pixel);
+    const { touch, band, settle, pull } = await pulling(page);
+    await page.begin('remove', 3);
+    const s = await page.locator('#stage').boundingBox();
+    const lock = (on) => page.evaluate((v) => { const { E, ed } = window.__studio; E.select(null); for (const l of ed.doc.layers) l.locked = v; }, on);
+    await lock(true); // two fingers on an object scale it instead
+    /** Leaves the picture against its limits, to pull from there. */
+    const corner = (sign) => page.evaluate((v) => { const { ed } = window.__studio; ed.px = ed.py = v * 9999; window.__studio.E.layoutStage(); return [ed.px, ed.py]; }, sign);
+    for (const [name, sign] of [['bottom right', 1], ['top left', -1]]) {
+      const limit = await corner(sign);
+      check(limit[0] * sign > 10 && Number.isFinite(limit[0]), `limit: ${limit}`);
+      const mid = [s.x + s.width / 2 - 30, s.y + s.height / 2];
+      for (const [dx, dy] of [[1, 0], [0, 1]]) {
+        await pull(`canvas, ${name}, ${dx ? 'sideways' : 'up and down'}`, '#frame', mid, [dx * sign * 140, dy * sign * 140], { slop: 3, fingers: dx ? 2 : 1 });
+        const kept = await page.evaluate(() => [window.__studio.ed.px, window.__studio.ed.py]);
+        check(Math.abs(kept[0] - limit[0]) < 0.01 && Math.abs(kept[1] - limit[1]) < 0.01, `the canvas should rest at its limit: ${kept}, not ${limit}`);
+      }
+    }
+    // A photo tool, with two fingers.
+    await page.waitForTimeout(1200); // Chrome ignores a tap right after a series of touches
+    await lock(false);
+    await page.evaluate(() => window.__studio.E.select(window.__studio.ed.doc.layers.at(-1).id));
+    await page.tab('edit');
+    await page.locator('[data-act="cutout"]').tap();
+    await page.waitForSelector('.tool-stage > canvas');
+    await page.waitForTimeout(500);
+    const t = await page.locator('.tool-stage').boundingBox();
+    const [tx, ty] = [t.x + t.width / 2 - 30, t.y + t.height / 2];
+    await touch('touchStart', [tx, ty], [tx + 60, ty]);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', [tx, ty + i * 14], [tx + 60, ty + i * 14]);
+    await touch('touchEnd'); // now against its limit
+    await settle('.tool-stage > canvas');
+    await pull('photo tool', '.tool-stage > canvas', [tx, ty], [0, 200], { slop: 3, fingers: 2 });
+    await page.evaluate(() => window.__studio.goBack());
+    await page.waitForSelector('#tool', { state: 'hidden' });
+
+    // The mouse pulls the canvas too, and a wheel still stops at the end.
+    const desk = await open();
+    await desk.begin('remove', 3);
+    const d = await desk.locator('#stage').boundingBox();
+    const where = () => desk.evaluate(() => { const r = document.querySelector('#frame').getBoundingClientRect(); return [r.left, r.top]; });
+    await desk.mouse.move(d.x + 8, d.y + 8);
+    for (let i = 0; i < 4; i++) await desk.mouse.wheel(-2000, 0);
+    await desk.waitForTimeout(100);
+    const edge = await where();
+    await desk.mouse.wheel(-500, 0);
+    await desk.waitForTimeout(100);
+    check(String(await where()) === String(edge), 'the wheel should stop at the end');
+    await desk.mouse.down();
+    await desk.mouse.move(d.x + 312, d.y + 8, { steps: 10 });
+    const pulled = (await where())[0] - edge[0];
+    check(Math.abs(pulled - band(304)) < 1, `the mouse should pull the canvas ${band(304)} px, not ${pulled}`);
+    await desk.mouse.up();
+    await desk.waitForTimeout(700);
+    check(Math.abs((await where())[0] - edge[0]) < 0.01, 'the canvas should spring back after the mouse');
+    check(!desk.errors.length, `console: ${desk.errors.join(' | ')}`);
+    await desk.context().close();
     return page;
   },
 

@@ -3,6 +3,7 @@
  * the Android / iOS apps. `window.NativeBridge` only exists in the apps: it is
  * bundled from native/bridge.js by scripts/build-web.mjs.
  */
+import { rubberLists } from './rubber.js';
 import { downloadBlob } from './util.js';
 
 export const native = window.NativeBridge || null;
@@ -68,6 +69,7 @@ export async function keepAwake() {
 /** Ask the browser not to evict saved projects, and enable offline use on the web. */
 export function setupPlatform() {
   if (isTouch) document.addEventListener('touchstart', () => {}, { passive: true }); // without it, iPhone Safari shows no pressed state
+  if (!isIOS) rubberLists();
   // Light and dark swap at once, instead of some parts fading behind the rest.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     const style = document.createElement('style');

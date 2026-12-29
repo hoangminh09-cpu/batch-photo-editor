@@ -96,6 +96,21 @@ const scenarios = {
     check((await size()) === 2, 'the menu should keep the selection');
     await page.shot('3-selected');
 
+    // The photos give a little past their end, and a pull never selects one.
+    const list = await page.evaluate(() => { const g = document.querySelector('.grid-scroll'); g.scrollTop = 0; return g.scrollHeight - g.clientHeight; });
+    const pulled = async () => page.evaluate(() => [...document.querySelector('.grid-scroll').children].map((c) => parseFloat(c.style.translate.split(' ')[1]) || 0));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: at });
+    for (let i = 1; i <= 12; i++) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: at[0].x, y: at[0].y + i * 20 }] });
+      await page.waitForTimeout(20);
+    }
+    await page.waitForTimeout(500);
+    const by = await pulled();
+    check(list > 0 && by.every((v) => v > 30 && v < 64), `the photo list was pulled ${by}`);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(700);
+    check((await pulled()).every((v) => !v) && (await size()) === 2, 'the photo list should go back and keep the selection');
+
     // editor sheet with live preview
     await page.tap('[data-tabbar="edit"]');
     await page.waitForSelector('.stage-canvas canvas');
@@ -127,6 +142,11 @@ const scenarios = {
     check(moved === 80, `the sheet should follow the finger 80px, not ${moved}px`);
     await page.waitForTimeout(500);
     check(Math.abs((await page.locator('.inspector').boundingBox()).y - sheet.y) < 1, 'a short drag should let the sheet go back');
+    // Upwards it gives a little, without a gap below it, and goes back.
+    const up = await drag(-200);
+    check(up === -36, `the sheet should give 36px, not ${-up}px`);
+    await page.waitForTimeout(500);
+    check(Math.abs((await page.locator('.inspector').boundingBox()).y - sheet.y) < 1, 'a sheet that was pulled up should go back');
     await drag(sheet.height * 0.6);
     await page.waitForSelector('.inspector', { state: 'hidden' });
     await page.tap('[data-tabbar="edit"]');
