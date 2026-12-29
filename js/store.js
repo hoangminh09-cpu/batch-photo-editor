@@ -62,6 +62,7 @@ export class BatchStore extends EventTarget {
     this._txSnapshot = null;
     this._queue = [];
     this._active = 0;
+    this._keptWhole = 0;
     this._thumbTimer = null;
     this.getBlob = (id) => this.blobs.get(id) || null;
     this.scheduleSave = debounce(async () => {
@@ -502,19 +503,24 @@ export class BatchStore extends EventTarget {
         .catch(() => {})
         .finally(() => {
           this._active--;
+          if (!this._active && !this._queue.length && this._keptWhole) {
+            const n = this._keptWhole;
+            this._keptWhole = 0;
+            this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'info', message: `${n} photo${n === 1 ? ' has' : 's have'} no clear background to remove, so the whole photo was kept.` } }));
+          }
           this._pumpQueue();
         });
     }
   }
 
-  async _processItem(projectId, itemId) {
+  async _processItem(projectId, itemId, ai = 'auto') {
     if (!this.project || this.project.id !== projectId) return;
     const item = this.project.items[itemId];
     if (!item) return;
     try {
       const srcBlob = this.blobs.get(item.sourceBlobId);
       if (!srcBlob) throw new Error('missing source image');
-      const res = await computeCutout(srcBlob, { tolerance: 34 });
+      const res = await computeCutout(srcBlob, { ai });
       if (!this.project || this.project.id !== projectId) return;
       const live = this.project.items[itemId];
       if (!live) return;
@@ -526,8 +532,12 @@ export class BatchStore extends EventTarget {
         live.cutoutOk = true;
         live.cutoutCoverage = res.coverage;
       } else {
+        // Nothing to remove, so the whole photo is used.
         live.cutoutOk = false;
-        live.cutoutCoverage = res.coverage;
+        live.cutoutBlobId = null;
+        live.cutoutBox = null;
+        live.cutoutCoverage = 0;
+        this._keptWhole++;
       }
       live.status = 'ready';
       live.error = null;
@@ -555,6 +565,21 @@ export class BatchStore extends EventTarget {
     this.emit({ ids: [itemId] });
     const pid = this.project.id;
     this._enqueue(() => this._processItem(pid, itemId));
+  }
+
+  /** Cuts the photos out again with the on-device model. One undo step. */
+  redoCutouts(ids) {
+    const items = ids.map((id) => this.project?.items[id]).filter((i) => i && i.status !== 'processing');
+    if (!items.length) return 0;
+    this.pushHistory();
+    for (const item of items) {
+      item.status = 'processing';
+      item.error = null;
+    }
+    this.emit({ ids: items.map((i) => i.id), history: true });
+    const pid = this.project.id;
+    for (const { id } of items) this._enqueue(() => this._processItem(pid, id, 'always'));
+    return items.length;
   }
 
   // ---------------------------------------------------------------- selection

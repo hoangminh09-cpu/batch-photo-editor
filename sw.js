@@ -1,8 +1,8 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v2';
+const CACHE = 're-photoroom-v3';
 const SHELL = [
-  './', './studio.html', './styles.css', './studio.css', './manifest.webmanifest', './icons/icon-192.png',
-  ...['ai', 'app', 'db', 'demo', 'imageproc', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
+  './', './studio.html', './styles.css', './studio.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
+  ...['ai', 'app', 'db', 'demo', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
   ...['ai-service', 'db', 'editor', 'fx', 'inpaint-worker', 'main', 'model', 'panels', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
 ];
 
@@ -14,7 +14,7 @@ self.addEventListener('activate', (e) => {
   // Only this app's caches: other sites can share the same github.io origin.
   e.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('re-photoroom-') && k !== CACHE).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('re-photoroom-') && k !== CACHE && !k.startsWith('re-photoroom-models-')).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
@@ -25,6 +25,7 @@ const keyOf = (request) => (request.mode !== 'navigate' ? request : new URL(requ
 self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
+  if (/\/models\/.*\.(wasm|onnx[.\d]*)$/.test(request.url)) return; // matte-worker.js keeps these itself
   e.respondWith(
     fetch(request)
       .then((res) => {

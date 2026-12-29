@@ -42,6 +42,7 @@ const check = (cond, msg) => {
 async function open(options = { viewport: { width: 1366, height: 820 } }) {
   const context = await browser.newContext(options);
   const page = await context.newPage();
+  await page.addInitScript(() => localStorage['re-photoroom.cutoutModel'] ??= 'small');
   page.setDefaultTimeout(20000);
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
@@ -510,6 +511,66 @@ const scenarios = {
     await page.fits('phone tool');
     await page.evaluate(() => window.__studio.goBack());
     await page.waitForSelector('#tool', { state: 'hidden' });
+    return page;
+  },
+
+  /** The on-device models, in Batch, on photos without a plain backdrop. */
+  async model() {
+    const page = await open();
+    const cut = (closeUp, how) => page.evaluate(async ([fill, ai]) => {
+      const { computeCutout } = await import('./js/imageproc.js');
+      const c = document.createElement('canvas');
+      c.width = 900;
+      c.height = 1100;
+      const x = c.getContext('2d');
+      for (let i = 0; i < 12; i++) {
+        x.fillStyle = `hsl(${28 + (i % 3) * 4} 45% ${48 + ((i * 7) % 5) * 5}%)`; // floor boards
+        x.fillRect(0, i * 92, 900, 90);
+        for (let k = 0; k < 40; k++) {
+          x.fillStyle = `rgba(70,35,10,${0.04 + (k % 5) * 0.03})`;
+          x.fillRect((k * 197) % 900, i * 92 + ((k * 31) % 88), 160, 2);
+        }
+      }
+      x.fillStyle = '#1b1d2a';
+      if (fill) x.fillRect(0, 0, 900, 1100);
+      else {
+        x.beginPath(); // a T-shirt
+        [[330, 250], [570, 250], [780, 380], [710, 510], [620, 460], [620, 860], [280, 860], [280, 460], [190, 510], [120, 380]].forEach((p) => x.lineTo(...p));
+        x.fill();
+      }
+      x.fillStyle = '#e8e8f0';
+      x.font = '800 70px Arial';
+      x.textAlign = 'center';
+      x.fillText('STAR', 450, 560);
+      const file = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.92));
+      const r = await computeCutout(file, { ai });
+      const b = await createImageBitmap(r.blob);
+      x.clearRect(0, 0, 900, 1100);
+      x.drawImage(b, 0, 0);
+      const at = (px, py) => x.getImageData(px, py, 1, 1).data[3];
+      return { ok: r.ok, method: r.method, inside: [at(450, 700), at(450, 545), at(200, 430)], outside: [at(40, 40), at(860, 1060), at(450, 1000), at(200, 700)] };
+    }, [closeUp, how]);
+    const good = (r) => r.ok && r.method === 'model' && r.inside.every((a) => a > 240) && r.outside.every((a) => a < 15);
+    const small = await cut(false, 'auto');
+    check(good(small), `small model: ${JSON.stringify(small)}`);
+
+    // The first use asks, and the answer is remembered.
+    await page.evaluate(() => localStorage.setItem('re-photoroom.cutoutModel', ''));
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    const pending = cut(false, 'auto');
+    await page.click('[data-m="best"]');
+    const best = await pending;
+    check(good(best), `best model: ${JSON.stringify(best)}`);
+    const close = await cut(true, 'always');
+    check(!close.ok && [...close.inside, ...close.outside].every((a) => a === 255), `a close-up must be kept whole: ${JSON.stringify(close)}`);
+    check(await page.evaluate(() => localStorage['re-photoroom.cutoutModel'] === 'best' && !localStorage['re-photoroom.cutoutRunning']), 'the choice was not saved');
+
+    // A page that was killed while the large model ran comes back with the small one.
+    await page.addInitScript(() => { localStorage['re-photoroom.cutoutRunning'] = 'best'; });
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    check(await page.evaluate(() => localStorage['re-photoroom.cutoutModel']) === 'small', 'running out of memory should switch to the small model');
     return page;
   },
 

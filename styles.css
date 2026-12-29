@@ -1004,3 +1004,16 @@ input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px 
 @media (prefers-reduced-motion: reduce) {
   .inspector, .modal, .menu, .selection-bar, .toast { transition: none; animation: none; }
 }
+
+/* On-device cut-out model: one-time question and download progress */
+.matte-ask { border: 0; padding: 0; margin: auto; width: calc(100% - 32px); max-width: 420px; color: inherit; }
+.matte-ask::backdrop { background: rgba(15, 18, 25, 0.5); }
+.matte-ask .modal-body { display: grid; gap: 10px; }
+.matte-ask p { margin: 0; line-height: 1.45; }
+.matte-ask .hint { font-size: 12.5px; color: var(--muted); }
+.matte-progress {
+  position: fixed; z-index: 90; left: 50%; transform: translateX(-50%); top: calc(var(--safe-top) + 70px);
+  width: min(300px, calc(100% - 32px)); padding: 10px 14px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-lg); font-size: 13px;
+}
+.matte-progress .progress-track { margin-top: 7px; }

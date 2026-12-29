@@ -1,4 +1,5 @@
 import { clamp } from './util.js';
+import { findSubject } from './matte.js';
 
 export const MAX_ITEMS = 250;
 export const CONCURRENCY = window.matchMedia('(pointer: coarse)').matches ? 2 : 3;
@@ -242,10 +243,13 @@ function drawContain(ctx, bmp, w, h) {
 }
 
 /**
- * Border flood-fill cutout approximation for product shots on plain backgrounds.
- * Returns { blob, width, height, coverage, ok, box }.
+ * Cuts out the subject. Plain backdrops are removed by colour, which is instant and
+ * exact; everything else goes to the on-device model.
+ * ai: 'auto' (default), 'always' or 'never'.
+ * ok is false when there is nothing sensible to remove, such as a close-up that
+ * fills the frame. Callers then keep the whole photo.
  */
-export async function computeCutout(sourceBlob, { tolerance = 34, maxSide = 1400 } = {}) {
+export async function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } = {}) {
   const bmp = await acquireImage(sourceBlob);
   const srcW = bmp.width;
   const srcH = bmp.height;
@@ -256,111 +260,196 @@ export async function computeCutout(sourceBlob, { tolerance = 34, maxSide = 1400
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(bmp.src, 0, 0, W, H);
   bmp.release();
-  const img = ctx.getImageData(0, 0, W, H);
-  const d = img.data;
-
-  // Mean border colour
-  let br = 0;
-  let bg = 0;
-  let bb = 0;
-  let bn = 0;
-  const add = (x, y) => {
-    const i = (y * W + x) * 4;
-    br += d[i];
-    bg += d[i + 1];
-    bb += d[i + 2];
-    bn++;
-  };
-  for (let x = 0; x < W; x += Math.max(1, Math.floor(W / 120))) {
-    add(x, 0);
-    add(x, H - 1);
+  try {
+    const img = ctx.getImageData(0, 0, W, H);
+    const plain = ai === 'always' ? null : plainBackdropMask(img);
+    let alpha = plain;
+    let ok = !!plain;
+    if (!plain && ai !== 'never') {
+      const found = await findSubject((c, side) => c.drawImage(canvas, 0, 0, side, side));
+      ok = isSubject(found);
+      if (ok) alpha = refineMask(img, found);
+    }
+    let kept = 0;
+    let [minX, minY, maxX, maxY] = [W, H, -1, -1];
+    if (ok) {
+      const d = img.data;
+      for (let y = 0, p = 0; y < H; y++) {
+        for (let x = 0; x < W; x++, p++) {
+          d[p * 4 + 3] = alpha[p];
+          if (alpha[p] < 128) continue;
+          kept++;
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    }
+    return {
+      blob: await canvasToBlob(canvas, 'image/png'),
+      srcWidth: srcW,
+      srcHeight: srcH,
+      width: W,
+      height: H,
+      coverage: ok ? 1 - kept / (W * H) : 0,
+      ok,
+      method: plain ? 'plain' : 'model',
+      box: maxX >= 0 ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : { x: 0, y: 0, w: W, h: H },
+    };
+  } finally {
+    releaseCanvas(canvas);
   }
-  for (let y = 0; y < H; y += Math.max(1, Math.floor(H / 120))) {
-    add(0, y);
-    add(W - 1, y);
-  }
-  const mr = br / bn;
-  const mg = bg / bn;
-  const mb = bb / bn;
+}
 
-  const dist2 = (i) => {
-    const dr = d[i] - mr;
-    const dg = d[i + 1] - mg;
-    const db = d[i + 2] - mb;
-    return dr * dr + dg * dg + db * db;
-  };
-
-  const attempt = (tol) => {
-    const t2 = tol * tol;
-    const visited = new Uint8Array(W * H);
-    const queue = new Int32Array(W * H);
+/** Area of the largest connected patch where inside(p) is true, the total, and whether that patch reaches the frame. */
+function largestPatch(inside, w, h) {
+  const seen = new Uint8Array(w * h);
+  const queue = new Int32Array(w * h);
+  let best = 0;
+  let total = 0;
+  let bestAtEdge = false;
+  for (let s = 0; s < w * h; s++) {
+    if (seen[s] || !inside(s)) continue;
     let head = 0;
     let tail = 0;
-    const push = (p) => {
-      if (visited[p]) return;
-      const i = p * 4;
-      if (dist2(i) > t2) return;
-      visited[p] = 1;
-      queue[tail++] = p;
-    };
-    for (let x = 0; x < W; x++) {
-      push(x);
-      push((H - 1) * W + x);
-    }
-    for (let y = 0; y < H; y++) {
-      push(y * W);
-      push(y * W + W - 1);
-    }
+    let edge = false;
+    seen[s] = 1;
+    queue[tail++] = s;
     while (head < tail) {
       const p = queue[head++];
-      const x = p % W;
-      const y = (p - x) / W;
-      if (x > 0) push(p - 1);
-      if (x < W - 1) push(p + 1);
-      if (y > 0) push(p - W);
-      if (y < H - 1) push(p + W);
-    }
-    let count = 0;
-    for (let p = 0; p < W * H; p++) if (visited[p]) count++;
-    return { visited, coverage: count / (W * H) };
-  };
-
-  let res = attempt(tolerance);
-  if (res.coverage < 0.01) res = attempt(tolerance * 1.8);
-  const { visited, coverage } = res;
-  const ok = coverage > 0.01 && coverage < 0.93;
-
-  // Subject bounding box (unvisited pixels)
-  let minX = W;
-  let minY = H;
-  let maxX = -1;
-  let maxY = -1;
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      if (!visited[y * W + x]) {
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
+      const x = p % w;
+      if (x === 0 || x === w - 1 || p < w || p >= w * (h - 1)) edge = true;
+      for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
+        if (q < 0 || q >= w * h || seen[q] || !inside(q)) continue;
+        seen[q] = 1;
+        queue[tail++] = q;
       }
     }
+    total += tail;
+    if (tail > best) {
+      best = tail;
+      bestAtEdge = edge;
+    }
   }
-  const box =
-    maxX >= minX && maxY >= minY
-      ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }
-      : { x: 0, y: 0, w: W, h: H };
+  return { best, total, bestAtEdge };
+}
 
-  const out = new ImageData(new Uint8ClampedArray(d), W, H);
-  const od = out.data;
-  for (let p = 0; p < W * H; p++) {
-    if (visited[p]) od[p * 4 + 3] = 0;
+/**
+ * Alpha for a photo with a plain backdrop, or null if the backdrop is not plain:
+ * nearly the whole frame edge must be one colour, and removing that colour must
+ * leave mostly one object (its floor shadow may be a second, smaller patch).
+ */
+function plainBackdropMask({ data: d, width: W, height: H }, tolerance = 34) {
+  const edge = [];
+  for (let x = 0; x < W; x++) edge.push(x, (H - 1) * W + x);
+  for (let y = 1; y < H - 1; y++) edge.push(y * W, y * W + W - 1);
+  const middle = (k) => edge.map((p) => d[p * 4 + k]).sort((m, n) => m - n)[edge.length >> 1];
+  const [r, g, b] = [middle(0), middle(1), middle(2)];
+  const near = (p) => (d[p * 4] - r) ** 2 + (d[p * 4 + 1] - g) ** 2 + (d[p * 4 + 2] - b) ** 2 <= tolerance ** 2;
+  const seeds = edge.filter(near);
+  if (seeds.length < edge.length * 0.97) return null;
+
+  const alpha = new Uint8Array(W * H).fill(255);
+  const queue = new Int32Array(W * H);
+  let tail = 0;
+  const push = (p) => {
+    if (!alpha[p] || !near(p)) return;
+    alpha[p] = 0;
+    queue[tail++] = p;
+  };
+  seeds.forEach(push);
+  for (let head = 0; head < tail; head++) {
+    const p = queue[head];
+    const x = p % W;
+    if (x > 0) push(p - 1);
+    if (x < W - 1) push(p + 1);
+    if (p >= W) push(p - W);
+    if (p < W * (H - 1)) push(p + W);
   }
-  const outCanvas = makeCanvas(W, H);
-  outCanvas.getContext('2d').putImageData(out, 0, 0);
-  const blob = await canvasToBlob(outCanvas, 'image/png');
-  releaseCanvas(canvas);
-  releaseCanvas(outCanvas);
-  return { blob, srcWidth: srcW, srcHeight: srcH, width: W, height: H, coverage, ok, box };
+  const removed = tail / (W * H);
+  if (removed < 0.01 || removed > 0.985) return null;
+  const { best, total } = largestPatch((p) => alpha[p] > 0, W, H);
+  return best > total * 0.7 ? alpha : null;
+}
+
+/**
+ * Is this a product, or a close-up where the model only picked out a print or a seam?
+ * Small finds count only if they are one separate object away from the frame.
+ */
+function isSubject({ alpha, side, model }) {
+  const { best, total, bestAtEdge } = largestPatch((p) => alpha[p] > 127, side, side);
+  const area = total / (side * side);
+  if (area > 0.985 || area < 0.004) return false;
+  if (area >= (model === 'best' ? 0.08 : 0.2)) return true;
+  return best > total * 0.85 && !bestAtEdge;
+}
+
+/** Mean over a (2r + 1) square, in place, using running sums. */
+function boxMean(a, w, h, r, tmp) {
+  for (let y = 0; y < h; y++) {
+    let sum = 0;
+    const o = y * w;
+    for (let x = 0; x < Math.min(r, w); x++) sum += a[o + x];
+    for (let x = 0; x < w; x++) {
+      if (x + r < w) sum += a[o + x + r];
+      if (x - r - 1 >= 0) sum -= a[o + x - r - 1];
+      tmp[o + x] = sum / (Math.min(w - 1, x + r) - Math.max(0, x - r) + 1);
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let sum = 0;
+    for (let y = 0; y < Math.min(r, h); y++) sum += tmp[y * w + x];
+    for (let y = 0; y < h; y++) {
+      if (y + r < h) sum += tmp[(y + r) * w + x];
+      if (y - r - 1 >= 0) sum -= tmp[(y - r - 1) * w + x];
+      a[y * w + x] = sum / (Math.min(h - 1, y + r) - Math.max(0, y - r) + 1);
+    }
+  }
+}
+
+/** Enlarges the model's small mask and snaps its edge to the photo's (a guided filter). */
+function refineMask({ data: d, width: W, height: H }, { alpha, side }) {
+  const small = makeCanvas(side, side);
+  const m = new ImageData(side, side);
+  for (let p = 0; p < side * side; p++) m.data[p * 4 + 3] = alpha[p];
+  small.getContext('2d').putImageData(m, 0, 0);
+  const big = makeCanvas(W, H);
+  const ctx = big.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(small, 0, 0, W, H);
+  const up = ctx.getImageData(0, 0, W, H).data;
+  releaseCanvas(small);
+  releaseCanvas(big);
+
+  const n = W * H;
+  const guide = new Float32Array(n);
+  const mask = new Float32Array(n);
+  const gm = new Float32Array(n);
+  const gg = new Float32Array(n);
+  const tmp = new Float32Array(n);
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    guide[p] = (d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114) / 255;
+    mask[p] = up[i + 3] / 255;
+    gm[p] = guide[p] * mask[p];
+    gg[p] = guide[p] * guide[p];
+  }
+  const g = guide.slice();
+  const r = Math.max(2, Math.round((Math.max(W, H) / side) * 2));
+  for (const a of [guide, mask, gm, gg]) boxMean(a, W, H, r, tmp);
+  // Per window: mask = a * guide + b. gm holds a, mask holds b.
+  for (let p = 0; p < n; p++) {
+    gm[p] = (gm[p] - guide[p] * mask[p]) / (gg[p] - guide[p] * guide[p] + 1e-3);
+    mask[p] -= gm[p] * guide[p];
+  }
+  boxMean(gm, W, H, r, tmp);
+  boxMean(mask, W, H, r, tmp);
+  const out = new Uint8Array(n);
+  // The steeper curve pulls the edge slightly inwards, which hides the old background's colour.
+  for (let p = 0; p < n; p++) out[p] = Math.round(255 * Math.min(1, Math.max(0, (gm[p] * g[p] + mask[p] - 0.35) / 0.5)));
+  return out;
 }
 
 let filterWorks = null;

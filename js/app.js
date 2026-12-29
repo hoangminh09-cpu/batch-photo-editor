@@ -23,6 +23,7 @@ import {
   keepAwake,
   setupPlatform,
 } from './platform.js';
+import { reviewChoice } from './matte.js';
 import {
   svgIcon,
   escapeHtml,
@@ -403,6 +404,7 @@ function renderSelectionBar() {
     <button class="btn" data-sel="copy" title="Copy the look of the first selected image">${svgIcon('copy', 14)}<span class="lbl">Copy</span></button>
     <button class="btn" data-sel="paste" title="Paste the copied edits onto the selected images" ${store.clipboard ? '' : 'disabled'}>${svgIcon('paste', 14)}<span class="lbl">Paste</span></button>
     <span class="sep"></span>
+    <button class="btn" data-sel="recut" title="Cut out the selected images again with the on-device model">${svgIcon('scissors', 14)}<span class="lbl">Redo cut-out</span></button>
     <button class="btn" data-sel="duplicate" title="Duplicate the first selected image (Ctrl+D)">${svgIcon('duplicate', 14)}<span class="lbl">Duplicate</span></button>
     <button class="btn" data-sel="look" title="Open a large preview">${svgIcon('expand', 14)}<span class="lbl">Look</span></button>
     <button class="btn" data-sel="clear" title="Clear selection (Esc)">${svgIcon('close', 14)}<span>Clear</span></button>
@@ -441,6 +443,9 @@ function handleSelectionAction(action) {
       renderInspector();
       break;
     }
+    case 'recut':
+      redoCutouts([...store.selection]);
+      break;
     case 'duplicate':
       store.duplicateItem(first.id);
       toast('Duplicated image', 'success', 1600);
@@ -2124,6 +2129,12 @@ async function readDroppedItems(dt) {
 }
 
 /* ============================================================ Tile / section actions & menus */
+async function redoCutouts(ids) {
+  if (!(await reviewChoice())) return;
+  const n = store.redoCutouts(ids);
+  if (n) toast(`Cutting out ${n} photo${n === 1 ? '' : 's'} again`, 'info', 2600);
+}
+
 function openTileMenu(anchor, id) {
   const item = store.project?.items[id];
   if (!item) return;
@@ -2175,6 +2186,7 @@ function openTileMenu(anchor, id) {
       },
     },
     { label: 'Duplicate', icon: 'duplicate', action: () => store.duplicateItem(id) },
+    { label: 'Redo cut-out', icon: 'scissors', disabled: item.status === 'processing', action: () => redoCutouts([id]) },
     { sep: true },
     {
       label: 'Apply this look to all',

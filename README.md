@@ -18,7 +18,7 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | Area | What it does |
 | --- | --- |
 | **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), drag & drop of files or folders, and **Try 12 demo images** to test the batch flow without any files. Up to 250 images per project. |
-| **Auto cut-out** | Each image is processed in a 3-at-a-time queue. The subject is separated from plain / uniform studio backgrounds with a border flood-fill; failures can be retried per tile. |
+| **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. Close-ups that fill the frame are kept whole. **Redo cut-out** (photo menu or selection bar) runs the model again on existing photos. |
 | **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
 | **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
 | **Layout** | Center / original placement, inset padding, fit / fill, rotation, flip, and output size (per-photo original, subject bounding box, or fixed custom W×H). |
@@ -30,6 +30,22 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Export** | PNG / JPG / WebP / auto format, optional 2–4× upscale, export all / selected / one section, live progress with cancel, and a single `.zip` download (built in JS, no libraries). |
 
 Keyboard shortcuts: `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` redo · `Ctrl/Cmd+A` select all · `Ctrl/Cmd+D` duplicate · `Delete` delete selection · `Esc` clear selection / close dialogs.
+
+---
+
+## The cut-out model
+
+The first photo without a plain backdrop asks which model to download:
+
+| | Download | Memory | Result |
+| --- | --- | --- | --- |
+| **Best** (BiRefNet lite) | 107 MB, once | about 0.75 GB while running | Clean on clothes, floors and busy rooms |
+| **Basic** (U²-Net small) | 19 MB, once | about 0.25 GB | Rougher; can miss parts of the product |
+
+- Photos stay on the device. The files come from `models/` on this site and are kept for offline use.
+- Photos run one at a time, taking several seconds each.
+- If a phone runs out of memory with Best, the page may reload; the app then switches to Basic. *Redo cut-out* lets you choose again.
+- Licences are in `models/LICENSES.txt`. `scripts/slim-model.py` shows how the published model was changed to need a third of the memory with the same output.
 
 ---
 
@@ -217,12 +233,14 @@ re-photoroom/
 ├── native/bridge.js    Native features for the mobile apps
 ├── capacitor.config.json, android/, ios/   Native app projects
 ├── scripts/            Web build, icons, browser test
+├── models/             Cut-out models and ONNX Runtime Web, with licences
 ├── .nojekyll           Tells GitHub Pages to serve files untouched
 ├── README.md
 └── js/
     ├── app.js          UI controller: grid, inspector tabs, modals, export, import, drag & drop
     ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
     ├── imageproc.js    Canvas pipeline: cut-out, render composite, presets, layer defaults
+    ├── matte*.js       On-device cut-out model: choice, download, worker
     ├── ai.js           Offline procedural background generator (+ swap point for a real API)
     ├── platform.js     Web / phone / native differences: save, share, haptics
     ├── demo.js         Generates 12 demo product photos as File objects
@@ -275,7 +293,6 @@ Point it at your own backend / image-generation API, return the same shape, and 
 
 | Demo implementation | Production swap |
 | --- | --- |
-| Border flood-fill cut-out (`computeCutout` in `js/imageproc.js`) | A real segmentation model (e.g. ONNX / WASM background removal) returning a transparent PNG blob |
 | Procedural seeded scenes (`generateScenes` in `js/ai.js`) | Text-to-image API |
 | Canvas drop shadows (`renderItem` in `js/imageproc.js`) | Depth-aware shadow model using the same `shadow` doc fields |
 | High-quality resampling for 2–4× upscale | AI upscaler behind the same export option |
@@ -284,7 +301,7 @@ Point it at your own backend / image-generation API, return the same shape, and 
 
 ## Known limits of the browser demo
 
-- **Cut-out quality depends on the background.** The flood-fill approach assumes a fairly uniform backdrop around the subject (like the demo photos and typical studio product shots). Busy or textured backgrounds may leave background fragments or eat into the subject; those tiles are marked failed and can be retried, and "Original photo" background always keeps the untouched photo.
+- **Cut-outs are not perfect.** Hair, fur, glass and products the same colour as their background can lose detail. Fix them in Studio with *Edit cutout*.
 - **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
 - **Studio removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Edit cutout* to erase the rest.
 - **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.

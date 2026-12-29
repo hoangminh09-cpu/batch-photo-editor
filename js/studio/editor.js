@@ -516,7 +516,7 @@ async function autoMask(srcId) {
   const src = await loadImage(srcId);
   const cut = await computeCutout(await sdb.getBlob(srcId), { maxSide: 1600 });
   const small = await blobToCanvas(cut.blob);
-  if (cut.ok) dropCastShadow(small, src);
+  if (cut.method === 'plain') dropCastShadow(small, src);
   const mask = copyCanvas(small, src.width, src.height);
   gaussian(mask, 0.9 * Math.max(1, src.width / small.width));
   const ctx = mask.getContext('2d');
@@ -553,7 +553,7 @@ export async function removeBackground(l = mainSubject(ed.doc)) {
     commit();
     return true;
   });
-  if (res === false) toast('The background is too busy to remove automatically. Use “Edit cutout” with “Tap to erase” or the brush.', 'warning', 7000);
+  if (res === false) toast('No clear background found to remove. Use “Edit cutout” with “Tap to erase” or the brush.', 'warning', 7000);
   return !!res;
 }
 

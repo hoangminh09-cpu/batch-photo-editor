@@ -1,0 +1,163 @@
+/**
+ * Finds the subject of a photo with an on-device model: asks once before the
+ * large download, runs one photo at a time, and falls back to a small model on
+ * devices that cannot hold the large one.
+ */
+import { MODELS, RUNTIME } from './matte-models.js';
+import { isNative } from './platform.js';
+
+const CHOICE = 're-photoroom.cutoutModel';
+const RUNNING = 're-photoroom.cutoutRunning';
+const IDLE_MS = 20000;
+const megabytes = (name) => Math.round([...RUNTIME, ...MODELS[name].parts].reduce((n, p) => n + p.size, 0) / 1e6);
+
+const read = (k) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const write = (k, v) => {
+  try {
+    if (v) localStorage.setItem(k, v);
+    else localStorage.removeItem(k);
+  } catch {
+    /* private mode: ask again next time */
+  }
+};
+
+/*
+ * Phones close a page that uses too much memory without telling it. A mark that
+ * is still there at the next start means the large model did not fit.
+ */
+let ranOut = read(RUNNING) === 'best';
+if (ranOut) write(CHOICE, 'small');
+write(RUNNING, null);
+let working = null;
+const mark = () => write(RUNNING, document.visibilityState === 'visible' ? working : null);
+document.addEventListener('visibilitychange', mark);
+window.addEventListener('pagehide', () => write(RUNNING, null));
+
+let choice = MODELS[read(CHOICE)] ? read(CHOICE) : isNative ? 'best' : null;
+let asking = null;
+
+function ask() {
+  asking ||= new Promise((done) => {
+    const el = document.createElement('dialog');
+    el.className = 'modal matte-ask';
+    el.innerHTML = `<div class="modal-head"><h2>Choose a cut-out quality</h2></div>
+      <div class="modal-body">
+        <p>${ranOut ? 'Last time, this device ran out of memory with the best model, so the small one is in use.' : 'This photo needs a model that finds the subject.'} It downloads once, then runs on this device. Your photos are not uploaded.</p>
+        <button class="btn primary block" data-m="best">Best: ${megabytes('best')} MB download</button>
+        <button class="btn block" data-m="small">Basic: ${megabytes('small')} MB, rougher results</button>
+        <p class="hint">On mobile data, you may want to wait for Wi-Fi before choosing Best.</p>
+      </div>`;
+    document.body.append(el);
+    el.addEventListener('click', (e) => {
+      const m = e.target.closest('[data-m]')?.dataset.m;
+      if (!m) return;
+      choice = m;
+      write(CHOICE, m);
+      ranOut = false;
+      el.close();
+    });
+    el.addEventListener('close', () => {
+      el.remove();
+      asking = null;
+      done(!!choice);
+    });
+    el.showModal();
+  });
+  return asking;
+}
+
+/** Lets the user pick again when the small model is in use. Resolves to false if they back out. */
+export const reviewChoice = async () => choice === 'best' || ask();
+
+/* ---------------------------------------------------------------- progress */
+let pill = null;
+function showProgress(pct) {
+  if (pct === null) {
+    pill?.remove();
+    pill = null;
+    return;
+  }
+  if (!pill) {
+    pill = document.createElement('div');
+    pill.className = 'matte-progress';
+    pill.setAttribute('role', 'status');
+    pill.innerHTML = '<span></span><div class="progress-track"><div class="progress-fill"></div></div>';
+    document.body.append(pill);
+  }
+  pill.firstChild.textContent = pct < 100 ? `Preparing the cut-out model: ${pct}%` : 'Starting the cut-out model';
+  pill.querySelector('.progress-fill').style.width = `${pct}%`;
+}
+
+/* ------------------------------------------------------------------ worker */
+let worker = null;
+let loaded = null;
+let idle = 0;
+
+function stop() {
+  worker?.terminate();
+  worker = loaded = null;
+}
+
+const request = (message, transfer = []) =>
+  new Promise((ok, fail) => {
+    worker.onmessage = ({ data }) => {
+      if (data.progress !== undefined) showProgress(data.progress);
+      else if (data.error) fail(new Error(data.error));
+      else ok(data);
+    };
+    worker.onerror = (e) => fail(new Error(e.message || 'WORKER'));
+    worker.postMessage(message, transfer);
+  });
+
+async function detect(draw) {
+  if (!choice && !(await ask())) throw new Error('No cut-out model chosen. Tap Retry to choose one.');
+  clearTimeout(idle);
+  const name = choice;
+  const { side } = MODELS[name];
+  working = name;
+  mark();
+  try {
+    if (loaded !== name) {
+      stop();
+      worker = new Worker(new URL('./matte-worker.js', import.meta.url), { type: 'module' });
+      await request({ start: name });
+      loaded = name;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = side;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.imageSmoothingQuality = 'high';
+    draw(ctx, side);
+    const { data } = ctx.getImageData(0, 0, side, side);
+    canvas.width = 0;
+    const { alpha } = await request({ rgba: data }, [data.buffer]);
+    return { alpha, side, model: name };
+  } catch (e) {
+    stop();
+    if (e.message === 'DOWNLOAD') throw new Error('The cut-out model could not be downloaded. Check your connection, then tap Retry.');
+    if (name === 'small') throw new Error('The cut-out model could not run in this browser.');
+    console.info('Large cut-out model failed, using the small one:', e.message);
+    choice = 'small'; // for this visit only
+    return detect(draw);
+  } finally {
+    working = null;
+    mark();
+    showProgress(null);
+    clearTimeout(idle);
+    idle = setTimeout(stop, IDLE_MS);
+  }
+}
+
+let queue = Promise.resolve();
+/** draw(ctx, side) paints the photo stretched to a square. Resolves to { alpha, side, model }. */
+export function findSubject(draw) {
+  const job = queue.then(() => detect(draw));
+  queue = job.catch(() => {});
+  return job;
+}

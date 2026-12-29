@@ -554,7 +554,7 @@ const ACTIONS = {
       const img = await E.importImage(f);
       let { id } = img;
       // A logo on a plain background is more useful without it.
-      const cut = await computeCutout(await sdb.getBlob(id));
+      const cut = await computeCutout(await sdb.getBlob(id), { ai: 'never' });
       if (cut.ok && cut.coverage > 0.1) id = await storeImage(await blobToCanvas(cut.blob));
       await saveToBrand('logos', { name: img.name, blobId: id });
     });
