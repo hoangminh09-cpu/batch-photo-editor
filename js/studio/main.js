@@ -1,6 +1,6 @@
-/** Studio start-up: home screen, opening designs, and the top bar. */
+/** Start page: home screen, opening designs, and the top bar. */
 import { deepClone, timeAgo, uid, rgbaToHex } from '../util.js';
-import { isTouch, native, setupPlatform } from '../platform.js';
+import { isTouch, native, setupPlatform, showInstallHint } from '../platform.js';
 import { db as batchDb } from '../db.js';
 import { blobToCanvas, preload, storeImage } from './render.js';
 import { newDoc, photoLayer, shapeLayer, textLayer, SIZES } from './model.js';
@@ -174,7 +174,8 @@ async function renderHome() {
   $('home').innerHTML = `<div class="home-inner">
     <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. Nothing is uploaded unless you connect an AI service.</p></div>
       <div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
-        ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}</div></div></section>
+        ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}
+        <a class="btn" id="openBatch" href="./batch.html" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
     <h2 class="home-title">Tools</h2>
     <div class="home-tools">${TOOLS.slice(0, 6).map(toolButton).join('')}</div>
     <details class="all-tools"><summary class="btn">All tools ${icon('chevronDown', 15)}</summary><div class="home-tools">${TOOLS.slice(6).map(toolButton).join('')}</div></details>
@@ -300,13 +301,16 @@ function bind() {
     e.target.value = ed.doc.name;
     E.commit();
   };
-  // Leaving for Batch must not cut off the last save.
-  document.querySelector('.mode-switch a').addEventListener('click', async (e) => {
-    if (!ed.doc || e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
-    await E.flush();
-    location.href = e.target.href;
-  });
+  $('installHint').classList.toggle('hidden', !showInstallHint || !!localStorage.getItem('installHintClosed'));
+  $('installHintClose').innerHTML = icon('close', 18);
+  $('installHintClose').onclick = () => {
+    localStorage.setItem('installHintClosed', '1');
+    $('installHint').classList.add('hidden');
+  };
+  $('installHintHow').onclick = () => {
+    openModal('Install the app', `<ol style="margin:0;padding-left:20px;line-height:1.8"><li>In Safari, tap <b>Share</b> (it may be under <b>•••</b>).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+      <p class="hint">Do this first: projects made here do not move to the installed app.</p>`, { foot: '<button class="btn primary" id="howOk">OK</button>' }).querySelector('#howOk').onclick = () => closeModal();
+  };
   $('docName').onkeydown = (e) => e.key === 'Enter' && e.target.blur();
 
   E.on('change', () => {
@@ -389,7 +393,7 @@ async function init() {
 }
 
 init().catch((e) => {
-  console.error('Failed to start Studio', e);
+  console.error('Failed to start', e);
   $('home').innerHTML = `<div class="home-inner"><h1>Could not start</h1><p>${esc(e?.message || String(e))}</p></div>`;
 });
 

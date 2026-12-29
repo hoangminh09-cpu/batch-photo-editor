@@ -1,5 +1,5 @@
 /**
- * Drives the Studio page in installed Chrome. Usage: npm run test:studio [scenario...]
+ * Drives the home screen and photo editor in installed Chrome. Usage: npm run test:studio [scenario...]
  * SHOTS_DIR=folder saves screenshots.
  */
 import { createServer } from 'node:http';
@@ -48,7 +48,7 @@ async function open(options = { viewport: { width: 1366, height: 820 } }) {
   page.errors = [];
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('console', (m) => ['error', 'warning'].includes(m.type()) && !/willReadFrequently/.test(m.text()) && page.errors.push(m.text()));
-  await page.goto(`${base}/studio.html`);
+  await page.goto(`${base}/`);
   await page.waitForSelector('body[data-ready]');
   page.shot = async (name) => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });
   page.idle = async () => {
@@ -509,7 +509,7 @@ const scenarios = {
     check(await page.isVisible('#btnExport'), 'Export must be reachable on a phone');
     const rail = await page.evaluate(() => { const r = document.querySelector('#rail'); return [r.children.length, r.scrollWidth <= r.clientWidth]; });
     check(rail[0] === 5 && rail[1], `all five tabs should fit: ${rail}`);
-    check(await page.isVisible('.mode-switch a[href="./index.html"]'), 'the Batch link should be in the editor too');
+    check(await page.isVisible('#docName'), 'the design name should show on a phone');
     for (const t of ['background', 'insert', 'more', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
       await page.tab(t);
       await page.waitForTimeout(100);
@@ -640,7 +640,7 @@ const scenarios = {
   /** Batch: tap the floor in a photo that was kept whole, and it goes; undo brings it back. */
   async tapToFix() {
     const page = await open();
-    await page.goto(`${base}/index.html`);
+    await page.goto(`${base}/batch.html`);
     await page.waitForFunction(() => window.__rePhotoroom?.store.project);
     await page.evaluate(async () => {
       const c = document.createElement('canvas');
@@ -840,7 +840,7 @@ const scenarios = {
       await page.waitForSelector('body[data-ready]');
       await page.begin('remove', 1);
       check((await page.layer()).maskId, 'background remover should work offline');
-      await page.goto(`${base}/index.html`);
+      await page.goto(`${base}/batch.html`);
       await page.waitForFunction(() => window.__rePhotoroom);
       check((await page.title()).includes('Batch'), 'Batch should open offline too');
     } finally {
@@ -850,29 +850,47 @@ const scenarios = {
     return page;
   },
 
+  /** Home to Batch and back, saving on the way, and links from before the two pages were merged. */
   async batchLink() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
     const page = await open(pixel);
-    await page.goto(`${base}/index.html`);
-    await page.waitForFunction(() => window.__rePhotoroom);
-    await page.shot('phone-batch');
-    await page.locator('.topbar a[href="./studio.html"]').tap();
-    await page.waitForSelector('body[data-ready][data-view="home"]');
-
-    // From the editor, the switch saves the design first.
+    const home = () => page.waitForSelector('body[data-ready][data-view="home"]');
+    check(!(await page.locator('.mode-switch').count()), 'the Batch / Studio switch should be gone');
     await page.begin('remove', 0);
-    await page.tab('more');
-    await page.fill('#phoneName', 'Renamed on a phone');
-    await page.locator('.mode-switch a').tap();
-    await page.waitForFunction(() => window.__rePhotoroom);
-    const names = await page.evaluate(async () => (await (await import('./js/studio/db.js')).sdb.all('designs')).map((d) => d.doc.name));
-    check(names.join() === 'Renamed on a phone', `the design was not saved on the way to Batch: ${names}`);
+    await page.fill('#docName', 'Renamed on a phone');
+    await page.tap('#btnHome');
+    await home();
+    const id = await page.evaluate(async () => {
+      const [d] = await (await import('./js/studio/db.js')).sdb.all('designs');
+      return d.doc.name === 'Renamed on a phone' && d.id;
+    });
+    check(id, 'the new name was not saved');
+
+    await page.tap('#openBatch');
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.shot('phone-batch');
+    await page.fill('#projectName', 'Saved on leaving');
+    await page.tap('#btnHome');
+    await home();
+    await page.tap('#openBatch');
+    await page.waitForSelector('.project-card');
+    await page.shot('phone-batch-projects');
+    check((await page.innerText('.pc-name')) === 'Saved on leaving', 'the batch was not saved on the way home');
+    const pid = await page.getAttribute('.project-card', 'data-project');
+    await page.tap('#btnHome');
+    await home();
+
+    await page.goto(`${base}/index.html?projectId=${pid}`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project?.name === 'Saved on leaving');
+    await page.goto(`${base}/studio.html?design=${id}`);
+    await page.waitForSelector('body[data-ready][data-view="editor"]');
+    check((await page.doc()).name === 'Renamed on a phone', 'an old design link should still open it');
     return page;
   },
 
   async fromBatch() {
     const page = await open();
-    await page.goto(`${base}/index.html`);
+    await page.goto(`${base}/batch.html`);
     await page.waitForFunction(() => window.__rePhotoroom?.store.project);
     await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(12)));
     await page.waitForFunction(() => {
@@ -899,7 +917,7 @@ const scenarios = {
     });
     await page.waitForTimeout(1500);
     await page.locator('.tile-menu-btn').first().click();
-    await page.click('.menu-item:has-text("Studio")');
+    await page.click('.menu-item:has-text("photo editor")');
     await page.waitForSelector('body[data-ready][data-view="editor"]');
     const d = await page.doc();
     check(d.bg.type === 'gradient' && d.layers[0].maskId && d.layers[1].text === 'From batch', 'the batch photo was not carried over');
@@ -907,7 +925,7 @@ const scenarios = {
     const scale = l.w / l.crop.w / l.iw;
     const x = want.w - (want.frame.x + (l.crop.x + l.crop.w / 2) * l.iw * scale);
     const y = want.frame.y + (l.crop.y + l.crop.h / 2) * l.ih * scale;
-    check(Math.abs(scale - want.s) < 0.01 && Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 3 && l.rot === 20 && l.flipH, `the photo moved on its way to Studio: ${JSON.stringify([scale, l.x, l.y, x, y, want])}`);
+    check(Math.abs(scale - want.s) < 0.01 && Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 3 && l.rot === 20 && l.flipH, `the photo moved on its way to the photo editor: ${JSON.stringify([scale, l.x, l.y, x, y, want])}`);
     await page.shot('from-batch');
     return page;
   },

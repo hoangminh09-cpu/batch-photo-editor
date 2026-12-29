@@ -1,4 +1,4 @@
-/* Studio page. Shares tokens and controls with styles.css. */
+/* Home screen and photo editor. Shares tokens and controls with styles.css. */
 body { display: flex; flex-direction: column; height: 100dvh; padding-top: var(--topbar-h); }
 body[data-view='home'] .editor, body[data-view='home'] .editor-only,
 body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: none; }
@@ -134,13 +134,10 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
   .is-touch #zoomLabel, .is-touch .layer-item .lname { height: 44px; }
 }
 @media (max-width: 560px) {
-  /* The name moves to More, so the Batch / Studio switch fits. */
-  .topbar .project-name { display: none; }
-  .topbar .save-state { display: none; }
+  .home .dropzone-actions .btn { flex-basis: 100%; }
   #btnExport { width: 44px; padding: 0; margin-left: 4px; }
   #btnExport span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-@media (min-width: 561px) { .phone-name { display: none; } }
 @media (max-width: 899px) and (orientation: landscape) {
   .editor { grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr) auto; }
   .rail { grid-column: 1 / -1; }

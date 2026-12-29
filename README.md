@@ -1,13 +1,13 @@
 # re:Photoroom
 
-A product-photo editor for the web, Android and iOS, built as a clean-room study project. It has two pages:
+A product-photo editor for the web, Android and iOS, built as a clean-room study project. It opens on one home screen (`index.html`):
 
-- **Batch** (`index.html`): edit up to 250 photos at once.
-- **Studio** (`studio.html`): design one photo at a time, with retouching, templates, resizing, collage and video.
+- **Choose photo**, **Take photo** or a **tool** opens the photo editor: one design at a time, with retouching, templates, resizing, collage and video.
+- **Batch edit** opens Batch (`batch.html`): up to 250 photos at once.
 
 In Batch you import a batch of photos, get automatic cut-outs, style one image and apply that look to the whole batch, then export everything. No server is involved, and the website needs no build step or dependencies.
 
-**Everything runs on your device.** Images, edits and thumbnails stay on the device (IndexedDB); nothing is uploaded, unless you connect your own AI service in Studio (see below).
+**Everything runs on your device.** Images, edits and thumbnails stay on the device (IndexedDB); nothing is uploaded, unless you connect your own AI service in the photo editor (see below).
 
 > Personal study project. Not affiliated with, endorsed by, or containing code/assets from Photoroom.
 
@@ -50,15 +50,15 @@ The first photo without a plain backdrop asks which model to download:
 
 **Tap to erase / restore** uses SlimSAM-77 (14 MB, Apache-2.0), downloaded at the first tap. It looks at the photo once (several seconds), then each tap takes under a second. `scripts/slim-picker.py` shows how its memory was cut from 2.5 GB to about 0.23 GB. If it cannot run, taps select by colour.
 
-**Enhance → Clean up with AI** in Studio uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
+**Enhance → Clean up with AI** in the photo editor uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
 
 ---
 
-## Studio features
+## Photo editor features
 
 | Area | What it does |
 | --- | --- |
-| **Start** | Choose or take a photo, or drag & drop. Tool shortcuts, your saved designs, and *Open copy in Studio* in a Batch photo's menu. |
+| **Start** | Choose or take a photo, or drag & drop. Tool shortcuts, your saved designs, and *Open copy in photo editor* in a Batch photo's menu. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
 | **Photo tools** | Crop, replace, relight, and **Enhance**: *Clean up with AI* (sharpens, cleans up and enlarges small or blurry photos on the device, with a before / after view), auto colour and instant enlarge 2× / 4×. Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
@@ -101,11 +101,11 @@ or `npx serve .`, or VS Code's Live Server extension.
 
 ### Quick test
 
-**Studio:** open `studio.html`, choose a photo, then try *Cut-out*, *Shadow*, *Templates* and *Resize*.
+**Photo editor:** open the app, choose a photo, then try *Cut-out*, *Shadow*, *Templates* and *Resize*.
 
 **Batch:**
 
-1. Open the app — on first run an empty batch is created automatically.
+1. On the home screen, press **Batch edit**. On first run an empty batch is created automatically.
 2. Add a few product photos. They are cut out automatically.
 3. Click a tile, then in the right-hand panel:
    - **Background** → pick a swatch or a custom colour.
@@ -113,7 +113,7 @@ or `npx serve .`, or VS Code's Live Server extension.
    - **AI** → click a prompt chip, then click one of the two generated backgrounds.
 4. Press **Apply to all** in the floating bar at the bottom — the look is applied to every photo.
 5. Click **Export** → *Export ZIP* → the browser downloads a ZIP with all the rendered images.
-6. Reload the page: the project reopens from IndexedDB. Click the logo / **Projects** to see all saved projects.
+6. Reload the page: the project reopens from IndexedDB. Click **Projects** to see all saved projects, or the house to go home.
 
 ---
 
@@ -149,7 +149,7 @@ It opens full screen and works offline after the first launch. On iPhone the ins
 
 **Before publishing to a store:** choose your own name, icon and `appId` (in `capacitor.config.json` and both native projects; the ID cannot change after release), set up signing, and add the [privacy manifest](https://capacitorjs.com/docs/ios/privacy-manifest) Apple requires for the Filesystem plugin.
 
-Other commands: `npm test` (after `npm run build` and `npm run site`; drives Batch in installed Chrome), `npm run test:studio` (the same for Studio) and `npm run icons` (redraws all icons and splash screens).
+Other commands: `npm test` (after `npm run build` and `npm run site`; drives Batch in installed Chrome), `npm run test:studio` (the same for the home screen and photo editor) and `npm run icons` (redraws all icons and splash screens).
 
 ---
 
@@ -223,7 +223,7 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 - No build step and nothing loaded from other sites. The Archivo font is bundled in `fonts/` (SIL Open Font License). `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
 - All links are relative (`./styles.css`, `./js/app.js`, …), so the app works under `https://<user>.github.io/<repo>/` as well as a custom domain.
 - The app writes only to browser-local storage (IndexedDB + a little `localStorage`), so each visitor has their own private projects.
-- The `?projectId=` deep link is a query string on `index.html`, so no SPA 404 fallback is needed.
+- The `?projectId=` deep link is a query string on `batch.html`, so no SPA 404 fallback is needed.
 
 ---
 
@@ -231,9 +231,10 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 
 ```
 re-photoroom/
-├── index.html          App shell (static markup, loads ./styles.css and ./js/app.js)
+├── index.html, studio.css   Home screen and photo editor (loads ./js/studio/main.js)
+├── batch.html          Batch (loads ./js/app.js)
+├── studio.html         Sends old links to index.html
 ├── styles.css          Neutral light theme and Batch layout, incl. phones
-├── studio.html, studio.css   Studio page
 ├── tool.css            Full-screen photo tools, used by both pages
 ├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
 ├── native/bridge.js    Native features for the mobile apps
@@ -312,9 +313,9 @@ Point it at your own backend / image-generation API, return the same shape, and 
 
 ## Known limits of the browser demo
 
-- **Cut-outs are not perfect.** Hair, fur, glass and products the same colour as their background can lose detail. Fix them with *Fix cut-out* in Batch and in Studio.
+- **Cut-outs are not perfect.** Hair, fur, glass and products the same colour as their background can lose detail. Fix them with *Fix cut-out*, in Batch and in the photo editor.
 - **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
-- **Studio removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Fix cut-out* to erase the rest.
+- **The photo editor removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Fix cut-out* to erase the rest.
 - **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.
 - **Clean up with AI redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo. Large photos are reduced to 0.8 megapixels for the model, so it helps sharp ones little.
 - **Larger sizes in Batch export are resampled,** not AI super-resolution; the export dialog says so.

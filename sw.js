@@ -1,7 +1,7 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v10';
+const CACHE = 're-photoroom-v11';
 const SHELL = [
-  './', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
+  './', './batch.html', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
   ...['latin', 'latin-ext', 'vietnamese'].map((n) => `./fonts/archivo-${n}.woff2`),
   ...['ai', 'app', 'db', 'fix-cutout', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'merge', 'model-loader', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
   ...['ai-service', 'ai-worker', 'db', 'editor', 'enhance', 'enhance-worker', 'fx', 'inpaint-worker', 'main', 'model', 'panels', 'picker', 'picker-worker', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
@@ -21,7 +21,11 @@ self.addEventListener('activate', (e) => {
 });
 
 /** Pages differ only by their query, so each is stored under one key. */
-const keyOf = (request) => (request.mode !== 'navigate' ? request : new URL(request.url).pathname.endsWith('/studio.html') ? './studio.html' : './');
+const keyOf = (request) => {
+  if (request.mode !== 'navigate') return request;
+  const page = new URL(request.url).pathname.split('/').pop();
+  return ['batch.html', 'studio.html'].includes(page) ? `./${page}` : './';
+};
 
 self.addEventListener('fetch', (e) => {
   const { request } = e;

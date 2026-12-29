@@ -204,8 +204,7 @@ const insertPanel = () => `<div class="tool-grid">${act('photo', 'Photo', 'image
   ${brand.texts.length ? `<div class="panel-title" style="margin-top:18px">Your texts</div>${brand.texts.map((t) => `<button class="btn block" style="margin-bottom:6px" data-brandtext="${t.id}">${esc(t.layer.text.slice(0, 40))}</button>`).join('')}` : ''}`;
 const logoThumbs = () => `<div class="thumbs">${brand.logos.map((b) => `<button data-logo="${b.id}" title="${esc(b.name)}"><img data-blob="${b.blobId}" alt="${esc(b.name)}"></button>`).join('')}</div>`;
 
-const morePanel = () => `<div class="field phone-name"><label for="phoneName">Design name</label><input class="input" id="phoneName" maxlength="80" value="${esc(ed.doc.name)}" autocomplete="off"></div>
-  ${MORE.map(([id, n, desc, ic]) => `<button class="more-row" data-goto="${id}">${icon(ic, 20)}<span><b>${n}</b><small>${desc}</small></span>${icon('chevronDown', 16)}</button>`).join('')}`;
+const morePanel = () => `${MORE.map(([id, n, desc, ic]) => `<button class="more-row" data-goto="${id}">${icon(ic, 20)}<span><b>${n}</b><small>${desc}</small></span>${icon('chevronDown', 16)}</button>`).join('')}`;
 
 function preview(canvas, layer, doc) {
   const s = canvas.width / doc.w;
@@ -768,10 +767,7 @@ export function bindPanels() {
   });
   panel.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.id === 'phoneName') {
-      ed.doc.name = t.value.trim() || 'Untitled design';
-      E.commit();
-    } else if (t.id === 'brandVoice') {
+    if (t.id === 'brandVoice') {
       brand.voice = t.value.trim();
       saveBrand();
     } else if (t.dataset.p) {

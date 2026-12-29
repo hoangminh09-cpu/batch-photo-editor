@@ -16,7 +16,6 @@ import {
   isIOS,
   compactQuery,
   undoHint,
-  showInstallHint,
   canPickFolder,
   haptic,
   canShare,
@@ -573,7 +572,7 @@ async function refreshStage() {
   stageBusy = false;
 }
 
-/** Android back button. Returns false when the app should go to the background. */
+/** Android back button. */
 function goBack() {
   if (editingCutout()) {
     cutoutEditor.cancelTool();
@@ -584,8 +583,14 @@ function goBack() {
   else if (editorOpen()) closeEditor();
   else if (view === 'workspace' && (store.selection.size || selectMode)) endSelection();
   else if (view === 'workspace') showProjects();
-  else return false;
+  else goHome();
   return true;
+}
+
+/** Back to the start page, once the last change is saved. */
+async function goHome() {
+  await store.flush().catch(() => {});
+  location.href = './index.html';
 }
 
 function bindPhoneGestures() {
@@ -2144,12 +2149,12 @@ function openTileMenu(anchor, id) {
     { label: 'Fix cut-out', icon: 'brush', disabled: item.status !== 'ready', action: () => fixCutout(id) },
     { label: 'Quick look', icon: 'expand', action: () => openFocusModal(id) },
     {
-      label: 'Open copy in Studio',
+      label: 'Open copy in photo editor',
       icon: 'image',
       disabled: item.status !== 'ready',
       action: async () => {
         await store.flush();
-        location.href = `./studio.html?batch=${encodeURIComponent(store.project.id)}&item=${encodeURIComponent(id)}`;
+        location.href = `./index.html?batch=${encodeURIComponent(store.project.id)}&item=${encodeURIComponent(id)}`;
       },
     },
     { sep: true },
@@ -2315,8 +2320,11 @@ function bindEvents() {
   });
 
   /* ---- topbar */
-  $('brandBtn').addEventListener('click', () => {
-    if (view === 'workspace') showProjects();
+  $('btnHome').innerHTML = svgIcon('home', 18);
+  $('btnHome').addEventListener('click', (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    goHome();
   });
   const nameInput = $('projectName');
   nameInput.addEventListener('change', () => {
@@ -2361,20 +2369,6 @@ function bindEvents() {
   $('emptyCamera').classList.toggle('hidden', !isTouch);
   // With an explicit list (no HEIC), iOS converts photos to JPG while picking.
   if (isIOS) for (const input of [fileInput, layerImageInput, bgImageInput]) input.accept = 'image/jpeg,image/png,image/webp,image/gif';
-  $('installHint').classList.toggle('hidden', !showInstallHint || !!localStorage.getItem('installHintClosed'));
-  $('installHintClose').innerHTML = svgIcon('close', 18);
-  $('installHintClose').addEventListener('click', () => {
-    localStorage.setItem('installHintClosed', '1');
-    $('installHint').classList.add('hidden');
-  });
-  $('installHintHow').addEventListener('click', () => {
-    openOverlay(`<div class="modal" role="dialog" aria-modal="true" aria-label="Install the app">
-      <div class="modal-head"><h2>Install the app</h2></div>
-      <div class="modal-body"><ol style="margin:0;padding-left:20px;line-height:1.8"><li>In Safari, tap <b>Share</b> (it may be under <b>•••</b>).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
-        <p class="hint">Do this first: projects made here do not move to the installed app.</p></div>
-      <div class="modal-foot"><button class="btn primary" id="howOk">OK</button></div>
-    </div>`).querySelector('#howOk').onclick = closeOverlay;
-  });
   $('btnSelClose').innerHTML = svgIcon('close', 20);
   $('btnSelClose').addEventListener('click', endSelection);
   $('btnSelAll').addEventListener('click', () => {

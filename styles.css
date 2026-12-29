@@ -1,4 +1,4 @@
-/* Shared by Batch and Studio.
+/* Shared by the photo editor and Batch.
    The interface is neutral grey so it never tints how a product colour looks.
    Black marks the main action and what is selected; red and amber are for errors and warnings. */
 @font-face {
@@ -114,13 +114,9 @@ svg { flex: 0 0 auto; }
   margin-left: -4px;
   border-radius: var(--radius-sm);
 }
-button.brand:hover { background: var(--surface-2); }
 .brand-text { font-weight: 750; font-stretch: 112%; font-size: var(--text-lg); letter-spacing: -0.01em; white-space: nowrap; }
 .brand-mark { width: 30px; height: 30px; border-radius: 6px; background: var(--ink); display: grid; place-items: center; color: #fff; }
-.mode-switch { display: flex; padding: 3px; background: var(--surface-3); border-radius: 7px; flex: 0 0 auto; }
-.mode-switch > * { display: grid; place-items: center; height: 28px; padding: 0 12px; border-radius: var(--radius-sm); font-size: var(--text-sm); font-weight: 600; color: var(--muted); text-decoration: none; transition: color var(--fast); }
-.mode-switch a:hover { color: var(--ink); }
-.mode-switch [aria-current] { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-sm); }
+body[data-view='workspace'] .page-title { display: none; } /* the batch name is there instead */
 .project-title-wrap { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1 1 auto; }
 .project-name {
   flex: 0 1 auto;
@@ -201,7 +197,6 @@ a.btn { text-decoration: none; }
 .install-hint .btn, .install-hint .icon-btn { background: none; border-color: transparent; color: #fff; }
 .install-hint .btn:hover:not(:disabled), .install-hint .icon-btn:hover:not(:disabled) { background: #383838; border-color: transparent; color: #fff; }
 .install-hint .btn { text-decoration: underline; text-underline-offset: 3px; }
-.editing .install-hint { display: none; }
 
 /* ------------------------------------------------------------- Main layout */
 #main { flex: 1 1 auto; min-height: 0; display: flex; }
@@ -647,7 +642,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .is-touch .btn.chip { height: 40px; }
 .is-touch .check { min-height: 44px; }
 .is-touch .btn.chip { padding: 0 14px; font-size: var(--text-md); }
-.is-touch .mode-switch > *, .is-touch .seg button { height: 40px; }
+.is-touch .seg button { height: 40px; }
 .is-touch .menu { min-width: 230px; }
 .is-touch .menu-item { min-height: 46px; font-size: var(--text-lg); }
 .is-touch .tile-menu-btn { width: 44px; height: 44px; margin: -8px -8px -8px 0; }
@@ -681,10 +676,9 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
   /* While photos are selected, the top bar says how many and the tab bar says what to do. */
   body.selecting:not(.editing) .select-head { display: flex; flex: 1 1 auto; align-items: center; gap: 4px; min-width: 0; }
   .select-head b { flex: 1 1 auto; font-size: var(--text-lg); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  body.selecting:not(.editing) .brand, body.selecting:not(.editing) .mode-switch, body.selecting:not(.editing) .project-title-wrap, .selection-bar { display: none; }
-  /* Batch has these in its tab bar. Studio has no tab bar, so its Export stays. */
+  body.selecting:not(.editing) #btnHome, body.selecting:not(.editing) .project-title-wrap, .selection-bar { display: none; }
+  /* Batch has these in its tab bar. The photo editor keeps its Export at the top. */
   #app .topbar #btnImport, #app .topbar #btnProjects, #app .topbar #btnExport { display: none; }
-  body[data-view='workspace'] .brand-text { display: none; }
   .grid-scroll { padding: 14px calc(14px + var(--safe-right)) calc(var(--tabbar-h) + 24px) calc(14px + var(--safe-left)); }
   .projects-screen { padding: 24px calc(16px + var(--safe-right)) calc(30px + var(--safe-bottom)) calc(16px + var(--safe-left)); }
   .empty-state { margin-top: 4px; }
@@ -751,9 +745,6 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
   .dropzone-actions .btn.primary { flex-basis: 100%; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .projects-head .btn { width: 100%; }
-  /* Room for the name beside the Batch / Studio switch. */
-  body[data-view='workspace'] .brand { display: none; }
-  .mode-switch > * { padding: 0 10px; }
 }
 /* Phone on its side: preview left, controls right. */
 @media (max-width: 960px) and (orientation: landscape) and (max-height: 560px) {

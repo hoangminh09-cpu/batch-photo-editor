@@ -36,7 +36,7 @@ const check = (cond, msg) => {
 const browser = await chromium.launch({ channel: 'chrome' });
 const web = await serve('.');
 
-async function open(options, { init, url = web.url, engine = browser } = {}) {
+async function open(options, { init, url = web.url, engine = browser, path = 'batch.html' } = {}) {
   const context = await engine.newContext(options);
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -44,8 +44,8 @@ async function open(options, { init, url = web.url, engine = browser } = {}) {
   page.on('pageerror', (e) => page.errors.push(e.message));
   page.on('console', (m) => m.type() === 'error' && page.errors.push(m.text()));
   if (init) await page.addInitScript(init);
-  await page.goto(url);
-  await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+  await page.goto(url + path);
+  await page.waitForFunction(() => window.__rePhotoroom?.store.project || document.body.dataset.ready);
   page.shot = async (name) => SHOTS && page.screenshot({ path: join(SHOTS, `${name}.png`) });
   page.noOverflow = async (where) =>
     check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${where}: page is wider than the screen`);
@@ -195,10 +195,13 @@ const scenarios = {
     check(calls[0][1].length === 12 && new Set(calls[0][1]).size === 12, 'expected 12 distinct image files');
     check(calls[1][2].join() === '137,80,78,71', 'images should be real PNG files');
     check(calls[3][1].length === 1 && calls[3][2].join() === '80,75,3,4', 'expected one real ZIP file');
-    // Back button: workspace -> projects -> leave the app
+    // Back button: workspace -> projects -> home -> leave the app
     check((await page.evaluate(() => window.back())) !== false, 'back should be handled in the workspace');
     await page.waitForSelector('.project-card');
-    check((await page.evaluate(() => window.back())) === false, 'back on the projects screen should leave the app');
+    await page.shot('9-projects');
+    check((await page.evaluate(() => window.back())) !== false, 'back should be handled on the projects screen');
+    await page.waitForSelector('body[data-ready][data-view="home"]');
+    check((await page.evaluate(() => window.back())) === false, 'back on the home screen should leave the app');
     app.close();
     return page;
   },
@@ -571,6 +574,7 @@ const scenarios = {
     const { defaultBrowserType, ...iphone } = devices['iPhone 15'];
     const page = await open(iphone, {
       url: site.url,
+      path: '',
       engine,
       init: () => {
         window.shared = [];
@@ -580,9 +584,21 @@ const scenarios = {
     });
     check(await page.isVisible('#installHint'), 'the install hint should show in Safari');
     await page.shot('11-iphone');
+    await page.noOverflow('iphone home');
+    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `home: ${await page.evaluate(topEdge)}`);
+    await page.tap('#installHintHow');
+    await page.tap('#howOk');
+    await page.tap('#installHintClose');
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    check(!(await page.isVisible('#installHint')), 'a dismissed hint should stay hidden');
+    const [take, batch] = await Promise.all(['[data-home="camera"]', '#openBatch'].map((s) => page.locator(s).boundingBox()));
+    check(batch.y >= take.y + take.height && batch.width === take.width && batch.height >= 44, 'Batch edit should sit below Take photo, just as wide');
+    await page.tap('#openBatch');
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.shot('11-iphone-batch');
     await page.noOverflow('iphone');
     check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `empty batch: ${await page.evaluate(topEdge)}`);
-    await page.tap('#installHintClose');
     await importDemo(page);
     await page.locator('.tile').first().tap();
     check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `photo selected: ${await page.evaluate(topEdge)}`);
@@ -618,7 +634,6 @@ const scenarios = {
     await page.reload();
     await page.waitForFunction(() => window.__rePhotoroom?.store.itemCount === 12);
     await page.waitForSelector('.tile.has-preview');
-    check(!(await page.isVisible('#installHint')), 'a dismissed hint should stay hidden');
     const errors = page.errors;
     await engine.close();
     site.close();
@@ -631,6 +646,8 @@ const scenarios = {
     await page.evaluate(() => navigator.serviceWorker.ready);
     site.close();
     await page.goto(site.url);
+    await page.waitForSelector('body[data-ready]');
+    await page.click('#openBatch');
     await page.waitForFunction(() => window.__rePhotoroom);
     page.errors = [];
     return page;
