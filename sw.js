@@ -1,5 +1,5 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v6';
+const CACHE = 're-photoroom-v7';
 const SHELL = [
   './', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './icons/contact-sheet.webp', './models/ort.wasm.bundle.min.js',
   ...['latin', 'latin-ext', 'vietnamese'].map((n) => `./fonts/archivo-${n}.woff2`),

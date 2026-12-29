@@ -15,20 +15,22 @@ import { $, askConfirm, askText, busy, closeMenu, closeModal, esc, icon, modalOp
 const { ed } = E;
 
 /* --------------------------------------------------------------- tools */
+/** The first six show on the home screen, the rest under All tools. */
 const TOOLS = [
-  ['remove', 'Background remover', 'Cut out your product', 'scissors'],
-  ['scenes', 'AI backgrounds', 'Generate a scene behind it', 'sparkles'],
+  ['remove', 'Cut-out', 'Remove the background', 'scissors'],
+  ['scenes', 'AI backgrounds', 'Put a scene behind it', 'sparkles'],
+  ['retouch', 'Retouch', 'Paint away what you do not want', 'edit'],
+  ['enhance', 'Enhance', 'Sharpen and clean up with AI', 'star'],
+  ['resize', 'Resize', `${SIZES.length} social and shop sizes`, 'expand'],
+  ['templates', 'Templates', 'Ready-made product layouts', 'layout'],
   ['shadows', 'Shadows', 'Soft, hard or floating', 'shadow'],
-  ['retouch', 'Retouch', 'Paint away what you do not want', 'brush'],
-  ['expand', 'Expand', 'Continue the picture outwards', 'expand'],
-  ['resize', 'Resize', `${SIZES.length} social and shop sizes`, 'layout'],
-  ['enhance', 'Image enhancer', 'Sharpen and clean up with AI', 'star'],
-  ['templates', 'Templates', 'Ready-made product layouts', 'layers'],
+  ['expand', 'Expand', 'Continue the picture outwards', 'zoomOut'],
   ['collage', 'Collage', 'Combine 2 to 9 photos', 'shapes'],
-  ['animate', 'Product animator', 'Turn a photo into a video', 'play'],
-  ['ai', 'AI studio', 'Models, flat lays, edits', 'user'],
+  ['animate', 'Animate', 'Turn a photo into a video', 'play'],
+  ['ai', 'AI studio', 'Models, flat lays, written edits', 'user'],
   ['blank', 'Blank canvas', 'Start from any size', 'plus'],
 ];
+const toolButton = ([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></button>`;
 
 /** Creates a design from a photo, then runs the chosen tool on it. */
 async function start(tool, files) {
@@ -170,12 +172,12 @@ async function openDesign(id) {
 async function renderHome() {
   const designs = (await sdb.all('designs').catch(() => [])).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   $('home').innerHTML = `<div class="home-inner">
-    <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, place it on a new background. Nothing is uploaded unless you connect an AI service.</p></div>
+    <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. Nothing is uploaded unless you connect an AI service.</p></div>
       <div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
         ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}<button class="btn" data-home="demo">Try a demo product</button></div></div></section>
     <h2 class="home-title">Tools</h2>
-    <div class="home-tools"><a class="home-tool" href="./index.html"><i>${icon('batch', 20)}</i><b>Batch</b><span>Edit up to 250 photos at once</span></a>
-      ${TOOLS.map(([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></button>`).join('')}</div>
+    <div class="home-tools">${TOOLS.slice(0, 6).map(toolButton).join('')}</div>
+    <details class="all-tools"><summary class="btn">All tools ${icon('chevronDown', 15)}</summary><div class="home-tools">${TOOLS.slice(6).map(toolButton).join('')}</div></details>
     <h2 class="home-title">Your designs</h2>
     ${designs.length
       ? `<div class="projects-grid">${designs.map((d) => `<article class="project-card"><button class="card-open" data-open="${d.id}" aria-label="Open ${esc(d.name)}"></button><div class="project-thumb">${d.thumb ? `<img src="${d.thumb}" alt="" style="object-fit:contain">` : `<span class="ph">${icon('image', 32)}</span>`}</div>
@@ -289,6 +291,13 @@ function bind() {
     e.target.value = ed.doc.name;
     E.commit();
   };
+  // Leaving for Batch must not cut off the last save.
+  document.querySelector('.mode-switch a').addEventListener('click', async (e) => {
+    if (!ed.doc || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    await E.flush();
+    location.href = e.target.href;
+  });
   $('docName').onkeydown = (e) => e.key === 'Enter' && e.target.blur();
 
   E.on('change', () => {

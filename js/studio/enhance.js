@@ -109,7 +109,7 @@ export async function enhancePhoto(src, out, onProgress, signal) {
     }
   } catch (e) {
     if (e.message !== 'STOPPED') console.info('AI enhance failed:', e.message);
-    throw new Error(e.message === 'DOWNLOAD' ? 'The enhance model could not be downloaded. Check your connection and try again.' : 'AI enhance could not run in this browser.');
+    throw new Error(e.message === 'DOWNLOAD' ? 'The enhance model could not be downloaded. Check your connection and try again.' : 'Enhance could not run in this browser.');
   } finally {
     workers.forEach((w) => w.close());
     releaseCanvas(input);

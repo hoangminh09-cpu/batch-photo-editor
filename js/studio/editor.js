@@ -553,7 +553,7 @@ export async function removeBackground(l = mainSubject(ed.doc)) {
     commit();
     return true;
   });
-  if (res === false) toast('No clear background found to remove. Use “Edit cutout” with “Tap to erase” or the brush.', 'warning', 7000);
+  if (res === false) toast('No clear background found to remove. Use “Cut out by hand” with “Tap to erase” or the brush.', 'warning', 7000);
   return !!res;
 }
 

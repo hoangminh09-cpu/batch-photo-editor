@@ -1,9 +1,8 @@
 /* Full-screen photo tools, used by Studio and by Batch's "Fix cut-out". */
 /* -------------------------------------------------- full-screen tools */
 .tool { position: fixed; inset: 0; z-index: 80; background: #1c1c1c; color: #fff; display: flex; flex-direction: column; }
-.tool :focus-visible { outline-color: var(--accent); }
 .tool-head { display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left)); }
-.tool-head h2 { flex: 1; text-align: center; font-size: 15px; margin: 0; }
+.tool-head h2 { flex: 1; text-align: center; font-size: var(--text-lg); margin: 0; }
 .tool-head .btn.ghost, .tool-head .icon-btn { color: #fff; }
 .tool-head .btn.ghost:hover, .tool-head .icon-btn:hover:not(:disabled) { background: #383838; color: #fff; }
 .tool-head .btn.primary, .tool-head .btn.primary:hover:not(:disabled) { background: #fff; color: var(--ink); border-color: #fff; }
@@ -20,7 +19,7 @@
 .tool-foot .btn { background: #3a3a3a; border-color: #555; color: #fff; }
 .tool-foot .btn:hover:not(:disabled) { background: #4a4a4a; border-color: #777; }
 .tool-row { display: flex; gap: 16px; align-items: center; }
-.tool-slider { flex: 1; min-width: 0; font-size: 13px; font-weight: 550; color: #d6d6d6; }
+.tool-slider { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: 550; color: #d6d6d6; }
 .tool input[type='range']::-webkit-slider-runnable-track { background: #6a6a6a; }
 .tool input[type='range']::-webkit-slider-thumb { background: #fff; border-color: #fff; }
 .tool input[type='range']::-moz-range-track { background: #6a6a6a; }
@@ -30,7 +29,7 @@
 .busy > div { background: var(--surface); color: var(--ink); border-radius: var(--radius); padding: 16px 22px; display: flex; align-items: center; gap: 12px; font-weight: 600; box-shadow: var(--shadow-lg); }
 
 /* AI enhance */
-.enhance-status { color: #fff; font-size: 14px; font-weight: 600; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.enhance-status { color: #fff; font-size: var(--text-md); font-weight: 600; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
 .enhance-run .progress-track { margin-bottom: 8px; }
 .enhance-result .tool-row { margin-bottom: 8px; }
 

@@ -79,6 +79,18 @@ const scenarios = {
     await page.locator('.tile').nth(1).tap();
     const size = () => page.evaluate(() => window.__rePhotoroom.store.selection.size);
     check((await size()) === 2, `long press + tap should select 2, got ${await size()}`);
+    check((await page.innerText('#selTitle')) === '2 selected' && !(await page.isVisible('#selectionBar')), 'phones should show the count at the top and only one bar');
+    const bar = () => page.locator('#tabbar button').allInnerTexts();
+    check((await bar()).join() === 'Edit,Fix cut-out,Apply to all,More', `selection bar: ${await bar()}`);
+    await page.tap('#btnSelClose');
+    check((await size()) === 0 && (await bar()).join() === 'Projects,Add,Select,Export', 'the cross should end the selection');
+    await page.tap('[data-tabbar="select"]');
+    for (const i of [0, 1]) await page.locator('.tile').nth(i).tap();
+    check((await size()) === 2, 'Select should let taps add up');
+    await page.tap('[data-tabbar="more"]');
+    await page.shot('3-more');
+    await page.tap('.menu-item:has-text("Copy look")');
+    check((await size()) === 2, 'the menu should keep the selection');
     await page.shot('3-selected');
 
     // editor sheet with live preview
@@ -125,6 +137,7 @@ const scenarios = {
   async landscape() {
     const page = await open({ ...phone, viewport: { width: 839, height: 412 } });
     await importDemo(page);
+    await page.locator('.tile').first().tap();
     await page.tap('[data-tabbar="edit"]');
     await page.waitForSelector('.stage-canvas canvas');
     await page.waitForTimeout(300);
@@ -199,6 +212,13 @@ const scenarios = {
     await page.click('[data-preset="black"]');
     await page.waitForTimeout(400);
     await page.shot('10-desktop');
+    await page.click('[data-sel="apply-all"]');
+    check(await page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().every((i) => i.doc.background.presetId === 'black')), 'Apply to all did not reach every photo');
+    await page.click('[data-action="section-more"]');
+    await page.click('.menu-item:has-text("Select all here")');
+    check(await page.evaluate(() => window.__rePhotoroom.store.selection.size === 12), 'the section menu should select its photos');
+    await page.click('[data-sel="clear"]');
+    check(!(await page.isVisible('#selectionBar')), 'Clear should hide the bar');
     await page.click('#btnExport');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#exStart')]);
     check(download.suggestedFilename() === 'photoroom-batch.zip', `unexpected download ${download.suggestedFilename()}`);
@@ -484,6 +504,7 @@ const scenarios = {
     await page.shot('12-iphone-adjust');
     await page.tap('[data-insp="close-inspector"]');
     await page.waitForSelector('.inspector', { state: 'hidden' });
+    await page.tap('#btnSelClose');
     await page.tap('[data-tabbar="export"]');
     await page.tap('#exStart');
     await page.waitForSelector('#rdShare');

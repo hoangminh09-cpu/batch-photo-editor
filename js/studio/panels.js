@@ -11,17 +11,19 @@ import { DEFAULTS, checkUrl, editImage, generateImages, getService, setService }
 import { MOTIONS, drawFrame, recordVideo, videoType } from './video.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
-import { $, askConfirm, askText, busy, closeModal, esc, icon, openModal, pickFiles, toast } from './ui.js';
+import { $, askConfirm, askText, busy, closeModal, esc, icon, openMenu, openModal, pickFiles, toast } from './ui.js';
 
 const { ed } = E;
 const panel = $('panel');
 const rail = $('rail');
 
-const TABS = [
-  ['edit', 'Edit', 'sliders'], ['background', 'Background', 'palette'], ['insert', 'Insert', 'plus'], ['text', 'Text', 'text'], ['templates', 'Templates', 'layout'],
-  ['resize', 'Resize', 'expand'], ['layers', 'Layers', 'layers'], ['brand', 'Brand', 'store'], ['ai', 'AI', 'sparkles'], ['animate', 'Animate', 'play'],
+const TABS = [['edit', 'Edit', 'sliders'], ['background', 'Background', 'palette'], ['insert', 'Add', 'plus'], ['resize', 'Resize', 'expand'], ['more', 'More', 'more']];
+/** Panels behind More. Each opens with a way back. */
+const MORE = [
+  ['templates', 'Templates', 'Ready-made product layouts', 'layout'], ['layers', 'Layers', 'Order, hide and lock', 'layers'], ['brand', 'Brand', 'Your colours, logos and fonts', 'store'],
+  ['animate', 'Animate', 'Turn the design into a video', 'play'], ['ai', 'AI studio', 'Models, flat lays, written edits', 'user'],
 ];
-export const ui = { tab: 'edit', open: new Set(['Quick actions', 'Text', 'Shape', 'Shadow']), bg: 'color', scenes: [], prompt: '', sizeQuery: '', resizeMode: 'fit', aiTool: 'studio-shot', aiPrompt: '', aiResults: [], motion: 'push', seconds: 5 };
+export const ui = { tab: 'edit', open: new Set(['Text', 'Shape', 'Shadow']), bg: 'color', scenes: [], prompt: '', sizeQuery: '', resizeMode: 'fit', aiTool: 'studio-shot', aiPrompt: '', aiResults: [], motion: 'push', seconds: 5 };
 
 /* --------------------------------------------------------------- brand */
 export const brand = { id: 'main', palettes: [], logos: [], backgrounds: [], texts: [], fonts: [], voice: '' };
@@ -92,11 +94,11 @@ function editPanel() {
   const f = l.fx;
   const out = [];
   if (l.type === 'photo') {
-    out.push(group('Quick actions', `<div class="tool-grid">
-      ${l.maskId ? act('restorebg', 'Restore background', 'retry') : act('removebg', 'Remove background', 'scissors', 'hot')}
-      ${act('cutout', 'Edit cutout', 'brush')}${act('retouch', 'Retouch', 'sparkles')}${act('crop', 'Crop', 'crop')}${act('replace', 'Replace', 'image')}
-      ${act('aienhance', 'AI enhance', 'star')}${act('enhance', 'Auto colour', 'sliders')}${act('relight', f.gain ? 'Relight: on' : 'Relight', 'sun', f.gain ? 'hot' : '')}${act('up2', 'Enlarge 2×', 'expand')}${act('up4', 'Enlarge 4×', 'expand')}</div>
-      <p class="hint">AI enhance cleans up small, blurry or noisy photos on this device. First use downloads up to 20 MB, and it can take a few minutes on a phone. Enlarge is instant, but adds no detail.</p>`));
+    out.push(`<div class="tool-grid">
+      ${l.maskId ? act('cutout', 'Fix cut-out', 'brush') : act('removebg', 'Cut-out', 'scissors')}
+      ${act('retouch', 'Retouch', 'edit')}${act('crop', 'Crop', 'crop')}${act('enhancemenu', 'Enhance', 'star')}
+      ${act('relight', f.gain ? 'Relight: on' : 'Relight', 'sun', f.gain ? 'hot' : '')}${act('replace', 'Replace', 'image')}</div>
+      <div class="under-tools">${l.maskId ? '<button class="btn ghost sm" data-act="restorebg">Restore background</button>' : '<button class="btn ghost sm" data-act="cutout">Cut out by hand</button>'}</div>`);
   }
   if (l.type === 'text') {
     const fonts = [...Object.keys(FONTS), ...brand.fonts.map((x) => x.name)];
@@ -135,8 +137,7 @@ function editPanel() {
   out.push(group('Blend and pattern', `${slide('Opacity', 'L.opacity', 0, 100, 1, 100)}${choice('L.blend', [['normal', 'Normal'], ['multiply', 'Multiply'], ['darken', 'Darken'], ['screen', 'Screen'], ['lighten', 'Lighten']])}
     ${check('Repeat as a pattern', 'L.fx.tile.on')}${f.tile.on ? slide('Gap', 'L.fx.tile.gap', 0, 200) + check('Brick layout', 'L.fx.tile.brick') : ''}`, l.opacity < 100 || l.blend !== 'normal' || f.tile.on));
   return `<div class="layer-head"><b>${esc(l.name)}</b><button class="icon-btn sm" data-act="duplicate" title="Duplicate" aria-label="Duplicate">${icon('duplicate', 16)}</button>
-    <button class="icon-btn sm" data-act="copystyle" title="Copy style" aria-label="Copy style">${icon('copy', 16)}</button><button class="icon-btn sm" data-act="pastestyle" title="Paste style" aria-label="Paste style" ${styleClip ? '' : 'disabled'}>${icon('paste', 16)}</button>
-    <button class="icon-btn sm" data-act="tobrand" title="Save to brand library" aria-label="Save to brand library">${icon('store', 16)}</button><button class="icon-btn sm danger" data-act="delete" title="Delete" aria-label="Delete">${icon('trash', 16)}</button></div>${out.join('')}`;
+    <button class="icon-btn sm danger" data-act="delete" title="Delete" aria-label="Delete">${icon('trash', 16)}</button><button class="icon-btn sm" data-act="stylemenu" title="More" aria-label="More options">${icon('more', 16)}</button></div>${out.join('')}`;
 }
 let styleClip = null;
 
@@ -153,7 +154,7 @@ function backgroundPanel() {
       <div class="thumbs">${brand.backgrounds.map((b) => `<button data-brandbg="${b.id}" title="${esc(b.name)}"><img data-blob="${b.blobId}" alt="${esc(b.name)}"></button>`).join('')}</div>`,
     scenes: () => `<div class="field"><textarea class="input" id="scenePrompt" rows="2" placeholder="Describe a background: “white marble”, “sunset”…" aria-label="Describe a background">${esc(ui.prompt)}</textarea></div>
       <button class="btn primary block" data-act="scenes">${icon('sparkles', 15)} Generate 4 backgrounds</button>
-      <p class="hint">${getService() ? 'Uses your connected AI service.' : 'Drawn on this device from keywords, so results are simple. For photo-real scenes, connect a service in the AI tab.'}</p>
+      <p class="hint">${getService() ? 'Uses your connected AI service.' : 'Drawn on this device from keywords, so results are simple. For photo-real scenes, connect a service in More, AI studio.'}</p>
       ${ui.scenes.length ? `<div class="ai-candidates">${ui.scenes.map((c, i) => `<button class="ai-candidate" data-scene="${i}"><img src="${c.dataUrl}" alt="Background ${i + 1}"></button>`).join('')}</div>` : ''}
       ${Object.entries(SCENE_PROMPTS).map(([n, list]) => `<div class="panel-title" style="margin-top:14px">${n}</div><div class="chips">${list.map((p) => `<button class="btn chip" data-prompt="${p}">${p}</button>`).join('')}</div>`).join('')}
       ${recents().length ? `<div class="panel-title" style="margin-top:14px">Recent</div><div class="recent-row">${recents().map((r, i) => `<button class="recent-item" data-recent="${i}"><img src="${r.dataUrl}" alt="${esc(r.prompt)}"></button>`).join('')}</div>` : ''}`,
@@ -196,15 +197,16 @@ async function useScene(s) {
 
 /* ------------------------------------------------------ insert and text */
 const STICKERS = ['⭐', '🔥', '❤️', '✨', '🎁', '🛒', '✅', '⚡', '🌿', '👍', '🎉', '💧'];
-const insertPanel = () => `<div class="tool-grid">${act('photo', 'Photo', 'image')}${isTouch ? act('camera', 'Camera', 'camera') : ''}${act('demo', 'Demo product', 'sparkles')}</div>
+const insertPanel = () => `<div class="tool-grid">${act('photo', 'Photo', 'image')}${isTouch ? act('camera', 'Camera', 'camera') : ''}${act('demo', 'Demo product', 'sparkles')}<button class="tool-btn" data-textstyle="-1">${icon('text', 18)}<span>Text</span></button></div>
   <div class="panel-title" style="margin-top:18px">Shapes</div><div class="tool-grid four">${SHAPES.map((s) => `<button class="tool-btn" data-shape="${s}"><canvas width="44" height="44" data-shapeicon="${s}"></canvas><span>${cap(s)}</span></button>`).join('')}</div>
   <div class="panel-title" style="margin-top:18px">Stickers</div><div class="stickers">${STICKERS.map((s) => `<button data-sticker="${s}">${s}</button>`).join('')}</div>
-  ${brand.logos.length ? `<div class="panel-title" style="margin-top:18px">Logos and cut-outs</div>${logoThumbs()}` : ''}`;
+  <div class="panel-title" style="margin-top:18px">Text styles</div><div class="style-grid">${TEXT_STYLES.map((s, i) => `<button data-textstyle="${i}" aria-label="${s.name}"><canvas width="260" height="120" data-stylepreview="${i}"></canvas></button>`).join('')}</div>
+  ${brand.logos.length ? `<div class="panel-title" style="margin-top:18px">Logos and cut-outs</div>${logoThumbs()}` : ''}
+  ${brand.texts.length ? `<div class="panel-title" style="margin-top:18px">Your texts</div>${brand.texts.map((t) => `<button class="btn block" style="margin-bottom:6px" data-brandtext="${t.id}">${esc(t.layer.text.slice(0, 40))}</button>`).join('')}` : ''}`;
 const logoThumbs = () => `<div class="thumbs">${brand.logos.map((b) => `<button data-logo="${b.id}" title="${esc(b.name)}"><img data-blob="${b.blobId}" alt="${esc(b.name)}"></button>`).join('')}</div>`;
 
-const textPanel = () => `<button class="btn primary block" data-textstyle="-1">${icon('plus', 15)} Add text</button>
-  <div class="panel-title" style="margin-top:18px">Styles</div><div class="style-grid">${TEXT_STYLES.map((s, i) => `<button data-textstyle="${i}" aria-label="${s.name}"><canvas width="260" height="120" data-stylepreview="${i}"></canvas></button>`).join('')}</div>
-  ${brand.texts.length ? `<div class="panel-title" style="margin-top:18px">Brand library</div>${brand.texts.map((t) => `<button class="btn block" style="margin-bottom:6px" data-brandtext="${t.id}">${esc(t.layer.text.slice(0, 40))}</button>`).join('')}` : ''}`;
+const morePanel = () => `<div class="field phone-name"><label for="phoneName">Design name</label><input class="input" id="phoneName" maxlength="80" value="${esc(ed.doc.name)}" autocomplete="off"></div>
+  ${MORE.map(([id, n, desc, ic]) => `<button class="more-row" data-goto="${id}">${icon(ic, 20)}<span><b>${n}</b><small>${desc}</small></span>${icon('chevronDown', 16)}</button>`).join('')}`;
 
 function preview(canvas, layer, doc) {
   const s = canvas.width / doc.w;
@@ -406,14 +408,16 @@ export function playMotion() {
 }
 
 /* -------------------------------------------------------------- render */
-const PANELS = { edit: editPanel, background: backgroundPanel, insert: insertPanel, text: textPanel, templates: templatesPanel, resize: resizePanel, layers: layersPanel, brand: brandPanel, ai: aiPanel, animate: animatePanel };
+const PANELS = { edit: editPanel, background: backgroundPanel, insert: insertPanel, more: morePanel, templates: templatesPanel, resize: resizePanel, layers: layersPanel, brand: brandPanel, ai: aiPanel, animate: animatePanel };
 
 export function renderPanel() {
   if (!ed.doc) return;
-  rail.innerHTML = TABS.map(([id, n, ic]) => `<button data-tab="${id}" class="${ui.tab === id ? 'active' : ''}" aria-pressed="${ui.tab === id}">${icon(ic, 20)}<span>${n}</span></button>`).join('');
+  const sub = MORE.find(([id]) => id === ui.tab);
+  const current = sub ? 'more' : ui.tab;
+  rail.innerHTML = TABS.map(([id, n, ic]) => `<button data-tab="${id}" class="${current === id ? 'active' : ''}" aria-pressed="${current === id}">${icon(ic, 20)}<span>${n}</span></button>`).join('');
   const same = panel.dataset.tab === ui.tab;
   const { scrollTop } = panel;
-  panel.innerHTML = PANELS[ui.tab]();
+  panel.innerHTML = (sub ? `<div class="panel-back"><button class="icon-btn" data-goto="more" title="Back to More" aria-label="Back to More">${icon('chevronDown', 18)}</button><h2>${sub[1]}</h2></div>` : '') + PANELS[ui.tab]();
   panel.dataset.tab = ui.tab;
   panel.scrollTop = same ? scrollTop : 0;
   panel.querySelectorAll('img[data-blob]').forEach((img) => thumbUrl(img.dataset.blob).then((u) => (img.src = u)).catch(() => img.parentElement.remove()));
@@ -448,7 +452,25 @@ const saveToBrand = async (kind, entry) => {
   toast('Saved to your brand library', 'success');
 };
 
+const fail = (err) => {
+  console.warn(err);
+  toast(err?.message || 'Something went wrong', 'danger');
+};
+async function runAction(id, button) {
+  await ACTIONS[id](E.selected(), button);
+  // Undo buttons and labels depend on the result.
+  if (ui.tab === 'edit') renderPanel();
+}
+const menuItem = (id, label, ic) => ({ label, icon: ic, action: () => runAction(id).catch(fail) });
+
 const ACTIONS = {
+  enhancemenu: (l, b) => openMenu(b, [
+    menuItem('aienhance', 'Clean up with AI', 'sparkles'), menuItem('enhance', 'Auto colour', 'sliders'),
+    menuItem('up2', 'Enlarge 2×, no new detail', 'expand'), menuItem('up4', 'Enlarge 4×, no new detail', 'expand'),
+  ]),
+  stylemenu: (l, b) => openMenu(b, [
+    menuItem('copystyle', 'Copy style', 'copy'), ...(styleClip ? [menuItem('pastestyle', 'Paste style', 'paste')] : []), menuItem('tobrand', 'Save to brand library', 'store'),
+  ]),
   removebg: (l) => E.removeBackground(l),
   restorebg: (l) => E.restoreBackground(l),
   cutout: (l) => E.openCutout(l),
@@ -620,10 +642,9 @@ async function onClick(e) {
   const d = b.dataset;
   const l = E.selected();
   if (d.act) {
-    await ACTIONS[d.act](l);
-    // Undo buttons and labels depend on the result.
-    if (ui.tab === 'edit') renderPanel();
-  } else if (d.set) {
+    await runAction(d.act, b);
+  } else if (d.goto) setTab(d.goto);
+  else if (d.set) {
     write(d.set, JSON.parse(d.v));
     if (d.set === 'L.fx.shadow.type') l.fx.shadow.hardness = { soft: 15, hard: 85, floating: 20 }[l.fx.shadow.type] ?? l.fx.shadow.hardness;
     if (d.set === 'L.fx.blur.type' && !l.fx.blur.amount) l.fx.blur.amount = 30;
@@ -729,10 +750,7 @@ export function bindPanels() {
     const b = e.target.closest('[data-tab]');
     if (b) setTab(b.dataset.tab);
   });
-  panel.addEventListener('click', (e) => onClick(e).catch((err) => {
-    console.warn(err);
-    toast(err?.message || 'Something went wrong', 'danger');
-  }));
+  panel.addEventListener('click', (e) => onClick(e).catch(fail));
   panel.addEventListener('toggle', (e) => {
     const g = e.target.dataset?.group;
     if (g) ui.open[e.target.open ? 'add' : 'delete'](g);
@@ -756,7 +774,10 @@ export function bindPanels() {
   });
   panel.addEventListener('change', (e) => {
     const t = e.target;
-    if (t.id === 'brandVoice') {
+    if (t.id === 'phoneName') {
+      ed.doc.name = t.value.trim() || 'Untitled design';
+      E.commit();
+    } else if (t.id === 'brandVoice') {
       brand.voice = t.value.trim();
       saveBrand();
     } else if (t.dataset.p) {

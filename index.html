@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#ffffff" />
     <meta name="description" content="re:Photoroom Batch — a browser-only batch product photo editor: import, cut out, edit, apply to all and export a ZIP. Static site, ready for GitHub Pages." />
     <title>Batch — re:Photoroom</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23ffe14d'/%3E%3Cg fill='%2312141a'%3E%3Crect x='14' y='14' width='15' height='15' rx='3'/%3E%3Crect x='35' y='14' width='15' height='15' rx='3'/%3E%3Crect x='14' y='35' width='15' height='15' rx='3'/%3E%3Crect x='35' y='35' width='15' height='15' rx='3' fill='none' stroke='%2312141a' stroke-width='4'/%3E%3C/g%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='16' fill='%23151515'/%3E%3Cg fill='%23fff'%3E%3Crect x='14' y='14' width='15' height='15' rx='3'/%3E%3Crect x='35' y='14' width='15' height='15' rx='3'/%3E%3Crect x='14' y='35' width='15' height='15' rx='3'/%3E%3Crect x='35' y='35' width='15' height='15' rx='3' fill='none' stroke='%23fff' stroke-width='4'/%3E%3C/g%3E%3C/svg%3E" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
     <meta name="apple-mobile-web-app-title" content="re:Photoroom" />
@@ -27,25 +27,32 @@
           <a href="./studio.html" title="Edit single photos: retouch, templates, resize, video">Studio</a>
         </nav>
 
+        <div class="select-head" id="selectHead">
+          <button class="icon-btn" id="btnSelClose" title="Cancel selection" aria-label="Cancel selection"></button>
+          <b id="selTitle" role="status"></b>
+          <button class="btn ghost sm" id="btnSelAll">Select all</button>
+        </div>
+
         <div class="project-title-wrap" id="projectTitleWrap">
           <input id="projectName" class="project-name" type="text" maxlength="80" placeholder="Batch name" aria-label="Batch name" autocomplete="off" spellcheck="false" />
           <span id="saveState" class="save-state" title="Projects are stored in this browser (IndexedDB)">Saved</span>
-          <span id="countPill" class="count-pill" title="Images in this batch">0 / 250</span>
+          <span id="countPill" class="count-pill" title="Photos in this batch">0 / 250</span>
         </div>
 
         <div class="topbar-actions">
           <button id="btnUndo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
           <button id="btnRedo" class="icon-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
           <span class="divider"></span>
-          <button id="btnImport" class="btn" title="Add images to this batch"></button>
+          <button id="btnImport" class="btn" title="Add photos to this batch"></button>
           <button id="btnProjects" class="btn ghost" title="All batch projects"><span class="btn-label-wide">Projects</span></button>
-          <button id="btnExport" class="btn accent" title="Export images as ZIP"></button>
+          <button id="btnExport" class="btn primary" title="Export photos"></button>
         </div>
       </header>
 
       <aside id="installHint" class="install-hint hidden" aria-label="Install this app">
-        <p><b>Install this app:</b> in Safari, tap <b>Share</b> (it may be under <b>•••</b>), then <b>Add to Home Screen</b>. Do this first: projects made here do not move to the installed app.</p>
-        <button id="installHintClose" class="btn sm">Got it</button>
+        <p>Install the app before you start</p>
+        <button id="installHintHow" class="btn sm">How</button>
+        <button id="installHintClose" class="icon-btn" title="Close" aria-label="Close"></button>
       </aside>
 
       <main id="main">
@@ -55,24 +62,19 @@
               <div class="dropzone" id="dropzone">
                 <div class="dropzone-inner">
                   <div>
-                    <h1>Edit up to 250 images at once</h1>
-                    <p class="lead"><span class="only-mouse">Drop in a folder of product photos.</span><span class="only-touch">Add your product photos.</span> Each one is cut out for you. Style one, apply that look to the rest, then export the whole set.</p>
+                    <h1>Edit up to 250 photos at once</h1>
+                    <p class="lead"><span class="only-mouse">Drop in a folder of product photos.</span><span class="only-touch">Add your product photos.</span> Each one is cut out for you. Style one, apply its look to the rest, then export them all.</p>
                     <div class="dropzone-actions">
-                      <button class="btn primary" id="emptyImportImages">Import images</button>
+                      <button class="btn primary" id="emptyImportImages">Add photos</button>
                       <button class="btn hidden" id="emptyCamera">Take a photo</button>
-                      <button class="btn" id="emptyImportFolder">Import folder</button>
-                      <button class="btn" id="emptyDemo">Try 12 demo images</button>
+                      <button class="btn" id="emptyImportFolder">Add a folder</button>
+                      <button class="btn" id="emptyDemo">Try 12 demo photos</button>
                     </div>
                     <p class="sub">PNG, JPG, WebP, AVIF, GIF or BMP. Nothing is uploaded to a server.</p>
                   </div>
                   <img class="dropzone-sheet" src="./icons/contact-sheet.webp" width="1168" height="774" alt="" />
                 </div>
               </div>
-              <ol class="steps">
-                <li><i>1</i><b>Cut out</b><span>The product is separated from its background as each photo comes in.</span></li>
-                <li><i>2</i><b>Style one, apply to all</b><span>Set the background, layout, shadow and text once. One undo reverts it.</span></li>
-                <li><i>3</i><b>Export the set</b><span>PNG, JPG or WebP, up to 4× larger. Batches save on this device, under Projects.</span></li>
-              </ol>
             </div>
             <div id="grid" class="grid hidden"></div>
           </div>
@@ -89,7 +91,7 @@
       <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true">
         <div class="drop-card">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg>
-          Drop images or a folder to add them to the batch
+          Drop photos or a folder to add them
         </div>
       </div>
 

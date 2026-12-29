@@ -4,11 +4,11 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import { chromium } from 'playwright-core';
 
-const LOGO = '<g fill="#12141a"><rect x="14" y="14" width="15" height="15" rx="3"/><rect x="35" y="14" width="15" height="15" rx="3"/><rect x="14" y="35" width="15" height="15" rx="3"/><rect x="37" y="37" width="11" height="11" rx="2" fill="none" stroke="#12141a" stroke-width="4"/></g>';
+const logoSvg = (ink) => `<g fill="${ink}"><rect x="14" y="14" width="15" height="15" rx="3"/><rect x="35" y="14" width="15" height="15" rx="3"/><rect x="14" y="35" width="15" height="15" rx="3"/><rect x="37" y="37" width="11" height="11" rx="2" fill="none" stroke="${ink}" stroke-width="4"/></g>`;
 // logo: share of the image the 64-unit logo box takes up
-const svg = (w, h, { bg = '#ffe14d', logo = 1, radius = 0 }) => {
+const svg = (w, h, { bg = '#151515', ink = '#ffffff', logo = 1, radius = 0 }) => {
   const s = (Math.min(w, h) * logo) / 64;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${bg ? `<rect width="${w}" height="${h}" rx="${radius * w}" fill="${bg}"/>` : ''}<g transform="translate(${w / 2 - 32 * s} ${h / 2 - 32 * s}) scale(${s})">${LOGO}</g></svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">${bg ? `<rect width="${w}" height="${h}" rx="${radius * w}" fill="${bg}"/>` : ''}<g transform="translate(${w / 2 - 32 * s} ${h / 2 - 32 * s}) scale(${s})">${logoSvg(ink)}</g></svg>`;
 };
 
 const jobs = [
@@ -23,16 +23,16 @@ if (existsSync(res)) {
     jobs.push([`${res}/mipmap-${name}/ic_launcher.png`, 48 * k, 48 * k, { radius: 0.22 }]);
     jobs.push([`${res}/mipmap-${name}/ic_launcher_round.png`, 48 * k, 48 * k, { radius: 0.5, logo: 0.85 }]);
     jobs.push([`${res}/mipmap-${name}/ic_launcher_foreground.png`, 108 * k, 108 * k, { bg: null, logo: 0.62 }]);
-    jobs.push([`${res}/drawable-port-${name}/splash.png`, 320 * k, 480 * k, { bg: '#ffffff', logo: 0.4 }]);
-    jobs.push([`${res}/drawable-land-${name}/splash.png`, 480 * k, 320 * k, { bg: '#ffffff', logo: 0.4 }]);
+    jobs.push([`${res}/drawable-port-${name}/splash.png`, 320 * k, 480 * k, { bg: '#ffffff', ink: '#151515', logo: 0.4 }]);
+    jobs.push([`${res}/drawable-land-${name}/splash.png`, 480 * k, 320 * k, { bg: '#ffffff', ink: '#151515', logo: 0.4 }]);
   }
-  jobs.push([`${res}/drawable/splash.png`, 480, 320, { bg: '#ffffff', logo: 0.4 }]);
+  jobs.push([`${res}/drawable/splash.png`, 480, 320, { bg: '#ffffff', ink: '#151515', logo: 0.4 }]);
 }
 const assets = 'ios/App/App/Assets.xcassets';
 if (existsSync(assets)) {
   jobs.push([`${assets}/AppIcon.appiconset/AppIcon-512@2x.png`, 1024, 1024, { opaque: true }]);
   for (const f of readdirSync(`${assets}/Splash.imageset`)) {
-    if (f.endsWith('.png')) jobs.push([`${assets}/Splash.imageset/${f}`, 2732, 2732, { bg: '#ffffff', logo: 0.14, opaque: true }]);
+    if (f.endsWith('.png')) jobs.push([`${assets}/Splash.imageset/${f}`, 2732, 2732, { bg: '#ffffff', ink: '#151515', logo: 0.14, opaque: true }]);
   }
 }
 

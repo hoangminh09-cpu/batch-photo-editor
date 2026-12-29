@@ -560,12 +560,12 @@ export class BatchStore extends EventTarget {
     const existing = this.itemCount;
     const room = MAX_ITEMS - existing;
     if (room <= 0) {
-      this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'danger', message: `Batch limit reached: up to ${MAX_ITEMS} images at once.` } }));
+      this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'danger', message: `Batch limit reached: up to ${MAX_ITEMS} photos at once.` } }));
       return { added: 0, skipped: entries.length };
     }
     const accepted = entries.slice(0, room);
     if (entries.length > room) {
-      this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'warning', message: `Only ${room} more image${room === 1 ? '' : 's'} fit: the batch limit is ${MAX_ITEMS}.` } }));
+      this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'warning', message: `Only ${room} more photo${room === 1 ? '' : 's'} fit: the batch limit is ${MAX_ITEMS}.` } }));
     }
 
     // Optional storage pressure check (best effort)

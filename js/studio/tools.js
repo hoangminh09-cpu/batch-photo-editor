@@ -1,4 +1,4 @@
-/** Full-screen pixel tools: Edit cutout, Retouch, AI enhance and Crop. */
+/** Full-screen pixel tools: Fix cut-out, Retouch, Enhance and Crop. */
 import { clamp } from '../util.js';
 import { isTouch, keepAwake } from '../platform.js';
 import { pickedAlpha, releaseCanvas } from '../imageproc.js';
@@ -191,12 +191,12 @@ export async function editCutout(src, mask, makeAuto) {
   let picker = null;
 
   const out = await openTool(
-    'Edit cutout', W, H,
+    'Fix cut-out', W, H,
     `${seg([['smartErase', 'Tap to erase'], ['smartRestore', 'Tap to restore'], ['erase', 'Erase'], ['restore', 'Restore']], mode)}
      <div class="tool-row" data-for="tap"><button class="btn sm" id="tLess" disabled>Smaller area</button><button class="btn sm" id="tMore" disabled>Larger area</button><p class="hint tool-status" role="status"></p></div>
      <div class="tool-row hidden" data-for="colour">${slider('tTol', 'Tap sensitivity', 2, 80, 22)}</div>
      <div class="tool-row hidden" data-for="brush">${slider('tSize', 'Brush size', 1, 100, 25)}${slider('tSoft', 'Soft edge', 0, 100, 20)}</div>
-     <div class="tool-row"><button class="btn sm" id="tAuto">Original cutout</button><button class="btn sm" id="tNone">No cutout</button><p class="hint">Pinch or scroll to zoom.</p></div>`,
+     <div class="tool-row"><button class="btn sm" id="tAuto">Automatic</button><button class="btn sm" id="tNone">Whole photo</button><p class="hint">Pinch or scroll to zoom.</p></div>`,
     (api) => {
       const { ctx, canvas } = api;
       const size = () => ((+api.$('#tSize').value / 100) ** 1.6 * 0.35 + 0.004) * long;
@@ -450,9 +450,9 @@ export async function aiEnhance(source) {
   const stopper = new AbortController();
   const allowSleep = await keepAwake();
   const out = await openTool(
-    'AI enhance', W, H,
+    'Enhance', W, H,
     `<div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div><div class="progress-track"><div class="progress-fill"></div></div>
-      <p class="hint">Runs on this device. Keep this page open.</p></div>
+      <p class="hint">Runs on this device and can take a few minutes on a phone. The first use downloads up to 20 MB. Keep this page open.</p></div>
     <div class="enhance-result hidden"><div class="tool-row">${slider('tStrength', 'Strength', 0, 100, 70)}</div>
       <p class="hint">Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div>`,
     (api) => {

@@ -91,6 +91,16 @@ async function open(options = { viewport: { width: 1366, height: 820 } }) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
   }, v);
+  /** Opens a panel, through More if it is there. */
+  page.tab = async (id) => {
+    if (await page.locator(`#rail [data-tab="${id}"]`).count()) return page.click(`#rail [data-tab="${id}"]`);
+    await page.click('#rail [data-tab="more"]');
+    return page.click(`[data-goto="${id}"]`);
+  };
+  page.enhance = async (label) => {
+    await page.click('[data-act="enhancemenu"]');
+    await page.click(`.menu-item:has-text("${label}")`);
+  };
   page.openGroup = async (g) => {
     const d = page.locator(`[data-group="${g}"]`);
     if (!(await d.evaluate((x) => x.open))) await d.locator('summary').click();
@@ -172,19 +182,18 @@ const scenarios = {
     await page.keyboard.press('Delete');
     check((await page.doc()).layers.length === 1, 'Delete should remove the layer');
 
-    await page.click('[data-tab="insert"]');
     for (const s of ['rect', 'ellipse', 'triangle', 'star', 'badge', 'heart', 'line', 'arrow', 'bubble']) {
-      await page.click(`[data-tab="insert"]`);
+      await page.tab('insert');
       await page.changes(`shape ${s}`, () => page.click(`[data-shape="${s}"]`), 0.01);
       await page.keyboard.press('Delete');
     }
-    await page.click('[data-tab="text"]');
+    await page.tab('insert');
     await page.shot('text-styles');
     await page.click('[data-textstyle="7"]');
     await page.fill('#textField', 'CURVED <b>TEXT</b>');
     await page.locator('#textField').blur();
     check((await page.layer()).text === 'CURVED <b>TEXT</b>', 'text was not saved');
-    await page.click('[data-tab="layers"]');
+    await page.tab('layers');
     check((await page.locator('.layer-item').first().innerText()).includes('<b>'), 'layer names must be shown as plain text');
     await page.locator('[data-lact="hide"]').first().click();
     check((await page.doc()).layers.at(-1).hidden, 'hide did not work');
@@ -332,10 +341,11 @@ const scenarios = {
     await page.idle();
     const l = await page.layer();
     check(Math.abs(l.w / l.h - 16 / 9) < 0.02, `crop ratio is ${l.w / l.h}`);
-    await page.click('[data-act="up2"]');
+    await page.enhance('Enlarge 2');
     await page.idle();
     check((await page.layer()).iw === 1800, 'enlarge should double the pixels');
-    for (const act of ['enhance', 'relight']) await page.changes(act, () => page.click(`[data-act="${act}"]`), 0.01);
+    await page.changes('auto colour', () => page.enhance('Auto colour'), 0.01);
+    await page.changes('relight', () => page.click('[data-act="relight"]'), 0.01);
     return page;
   },
 
@@ -369,7 +379,7 @@ const scenarios = {
       check(m && m.type === l.type && Math.hypot(m.x - l.x, m.y - l.y) < 4 && Math.abs(m.w - l.w) < 6, `own template does not reproduce layer ${i}`);
     });
 
-    await page.click('[data-tab="resize"]');
+    await page.tab('resize');
     await page.fill('#sizeSearch', 'story');
     check((await page.locator('.size-row').count()) === 1, 'size search should find Instagram Story');
     await page.click('.size-row');
@@ -378,13 +388,13 @@ const scenarios = {
     check(d.w === 1080 && d.h === 1920, 'resize preset was not applied');
     await page.shot('story');
 
-    await page.click('[data-tab="background"]');
+    await page.tab('background');
     await page.click('[data-bgtab="scenes"]');
     await page.changes('AI scene', () => page.click('[data-prompt="white marble"]'));
     check((await page.locator('[data-scene]').count()) === 4, 'four scenes expected');
     for (const k of ['zoom', 'blur']) await page.changes(`background ${k}`, () => page.slide(`D.bg.${k}`, k === 'zoom' ? 200 : 60), 0.03);
     await page.click('[data-act="savebg"]');
-    await page.click('[data-tab="brand"]');
+    await page.tab('brand');
     await page.click('[data-act="palette-design"]');
     await page.click('[data-popular="0"]');
     await page.waitForFunction(() => document.querySelectorAll('.palette').length === 2);
@@ -420,7 +430,7 @@ const scenarios = {
       check((await readFile(await dl.path())).toString('hex').startsWith(magic), `${format} file has the wrong type`);
       await page.waitForSelector('.modal', { state: 'detached' });
     }
-    await page.click('[data-tab="animate"]');
+    await page.tab('animate');
     for (const m of ['push', 'float', 'drop', 'slide', 'turn', 'pulse', 'pan']) {
       await page.click(`[data-motion="${m}"]`);
       await page.waitForTimeout(150);
@@ -491,8 +501,11 @@ const scenarios = {
     await page.shot('phone-editor');
     await page.fits('phone editor');
     check(await page.isVisible('#btnExport'), 'Export must be reachable on a phone');
-    for (const t of ['background', 'insert', 'text', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
-      await page.locator(`[data-tab="${t}"]`).tap();
+    const rail = await page.evaluate(() => { const r = document.querySelector('#rail'); return [r.children.length, r.scrollWidth <= r.clientWidth]; });
+    check(rail[0] === 5 && rail[1], `all five tabs should fit: ${rail}`);
+    check(await page.isVisible('.mode-switch a[href="./index.html"]'), 'the Batch link should be in the editor too');
+    for (const t of ['background', 'insert', 'more', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
+      await page.tab(t);
       await page.waitForTimeout(100);
       const over = await page.evaluate(() => { const p = document.querySelector('#panel'); return p.scrollWidth - p.clientWidth; });
       check(over <= 1, `${t} panel is ${over}px too wide`);
@@ -606,7 +619,7 @@ const scenarios = {
     await page.click('[data-act="removebg"]');
     await page.idle();
     const { maskId } = await page.layer();
-    await page.click('[data-act="aienhance"]');
+    await page.enhance('Clean up with AI');
     await page.waitForSelector('.enhance-result:not(.hidden)', { timeout: 90000 });
     await page.locator('#tStrength').fill('50');
     await page.click('#tool [data-t="done"]');
@@ -836,6 +849,15 @@ const scenarios = {
     await page.shot('phone-batch');
     await page.locator('.topbar a[href="./studio.html"]').tap();
     await page.waitForSelector('body[data-ready][data-view="home"]');
+
+    // From the editor, the switch saves the design first.
+    await page.begin('remove', 0);
+    await page.tab('more');
+    await page.fill('#phoneName', 'Renamed on a phone');
+    await page.locator('.mode-switch a').tap();
+    await page.waitForFunction(() => window.__rePhotoroom);
+    const names = await page.evaluate(async () => (await (await import('./js/studio/db.js')).sdb.all('designs')).map((d) => d.doc.name));
+    check(names.join() === 'Renamed on a phone', `the design was not saved on the way to Batch: ${names}`);
     return page;
   },
 

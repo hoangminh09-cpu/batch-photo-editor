@@ -1,4 +1,4 @@
-/** Opens Studio's cutout editor on a Batch photo. */
+/** Opens Studio's cut-out editor on a Batch photo. */
 import { acquireImage, computeCutout, cutoutFromMask, releaseCanvas } from './imageproc.js';
 import { isTouch } from './platform.js';
 import { copyCanvas, makeCanvas } from './studio/fx.js';

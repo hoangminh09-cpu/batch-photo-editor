@@ -155,6 +155,8 @@ function updateTopbar() {
   redoBtn.classList.toggle('hidden', !ws);
   importBtn.classList.toggle('hidden', !ws);
   exportBtn.classList.toggle('hidden', !ws);
+  projectsBtn.classList.toggle('hidden', !ws); // the projects screen has its own New batch button
+  document.querySelector('.topbar .divider').classList.toggle('hidden', !ws);
 
   if (ws) {
     if (document.activeElement !== nameInput) nameInput.value = store.project.name || '';
@@ -163,13 +165,10 @@ function updateTopbar() {
     redoBtn.disabled = !store.canRedo();
     undoBtn.innerHTML = svgIcon('undo', 17);
     redoBtn.innerHTML = svgIcon('redo', 17);
-    importBtn.innerHTML = `${svgIcon('plus', 15)}<span class="btn-label-wide">Import</span>`;
+    importBtn.innerHTML = `${svgIcon('plus', 15)}<span class="btn-label-wide">Add</span>`;
+    exportBtn.disabled = !store.itemCount;
     exportBtn.innerHTML = `${svgIcon('download', 15)}<span class="btn-label-wide">Export</span>`;
     projectsBtn.innerHTML = `${svgIcon('folder', 15)}<span class="btn-label-wide">Projects</span>`;
-    projectsBtn.title = 'All batch projects';
-  } else {
-    projectsBtn.innerHTML = `${svgIcon('plus', 15)}<span class="btn-label-wide">New batch</span>`;
-    projectsBtn.title = 'Start a new batch';
   }
 }
 
@@ -326,26 +325,21 @@ function renderGrid() {
   let index = 0;
   const sections = store.project.sections;
   const html = sections
-    .map((sec, si) => {
+    .map((sec) => {
       const items = sec.itemIds.map((id) => store.project.items[id]).filter(Boolean);
       const tiles = items.map((it) => tileHtml(it, ++index)).join('');
       const renameTitle = 'Click to rename section';
       return `<section class="section" data-section="${sec.id}">
         <div class="section-head">
           <h2 class="section-name" data-action="section-rename" title="${renameTitle}">${escapeHtml(sec.name)}</h2>
-          <span class="section-count">${items.length} image${items.length === 1 ? '' : 's'}</span>
+          <span class="section-count">${items.length} photo${items.length === 1 ? '' : 's'}</span>
           <div class="section-actions">
-            <button class="btn ghost sm" data-action="section-select" title="Select every image in this section">${svgIcon('check', 14)}<span class="btn-label-wide">Select</span></button>
-            <button class="icon-btn only-narrow" data-action="section-more" title="Section options" aria-label="Options for ${escapeHtml(sec.name)}">${svgIcon('more', 18)}</button>
-            <button class="icon-btn sm" data-action="section-up" title="Move section up" ${si === 0 ? 'disabled' : ''}>${svgIcon('arrowUp', 15)}</button>
-            <button class="icon-btn sm" data-action="section-down" title="Move section down" ${si === sections.length - 1 ? 'disabled' : ''}>${svgIcon('arrowDown', 15)}</button>
-            <button class="icon-btn sm" data-action="section-export" title="Export this section as ZIP">${svgIcon('download', 15)}</button>
-            ${sections.length > 1 ? `<button class="icon-btn sm danger" data-action="section-delete" title="Remove section (images move to a neighbouring section)">${svgIcon('trash', 15)}</button>` : ''}
+            <button class="icon-btn" data-action="section-more" title="Section options" aria-label="Options for ${escapeHtml(sec.name)}">${svgIcon('more', 18)}</button>
           </div>
         </div>
         <div class="tiles">
           ${tiles}
-          <button class="tile-add" data-action="section-add" title="Add images to this section">${svgIcon('plus', 22)}<span>Add images</span></button>
+          <button class="tile-add" data-action="section-add" title="Add photos to this section">${svgIcon('plus', 22)}<span>Add photos</span></button>
         </div>
       </section>`;
     })
@@ -390,10 +384,11 @@ function renderSelectionBar() {
     document.body.appendChild(bar);
     bar.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-sel]');
-      if (btn) handleSelectionAction(btn.dataset.sel);
+      if (btn) handleSelectionAction(btn.dataset.sel, btn);
     });
   }
-  if (n === 0) selectMode = false;
+  if (n === 0 && lastSelected > 0) selectMode = false;
+  lastSelected = n;
   updateTabbar();
   if (view !== 'workspace' || !store.project || n === 0 || activeOverlay || editorOpen()) {
     bar.classList.add('hidden');
@@ -401,61 +396,84 @@ function renderSelectionBar() {
   }
   bar.classList.remove('hidden');
   bar.innerHTML = `<span class="sel-count"><b>${n}</b> selected</span>
-    <button class="btn accent" data-sel="apply-all" title="Copy background, placement, layers and adjustments from the first selected image to every other image">${svgIcon('duplicate', 14)}<span class="lbl">Apply all</span></button>
-    <button class="btn" data-sel="copy" title="Copy the look of the first selected image">${svgIcon('copy', 14)}<span class="lbl">Copy</span></button>
-    <button class="btn" data-sel="paste" title="Paste the copied edits onto the selected images" ${store.clipboard ? '' : 'disabled'}>${svgIcon('paste', 14)}<span class="lbl">Paste</span></button>
-    <span class="sep"></span>
-    <button class="btn" data-sel="recut" title="Cut out the selected images again with the on-device model">${svgIcon('scissors', 14)}<span class="lbl">Redo cut-out</span></button>
-    <button class="btn" data-sel="duplicate" title="Duplicate the first selected image (Ctrl+D)">${svgIcon('duplicate', 14)}<span class="lbl">Duplicate</span></button>
-    <button class="btn" data-sel="look" title="Open a large preview">${svgIcon('expand', 14)}<span class="lbl">Look</span></button>
-    <button class="btn" data-sel="clear" title="Clear selection (Esc)">${svgIcon('close', 14)}<span>Clear</span></button>
-    <button class="btn danger" data-sel="delete" title="Delete selected images (Delete)">${svgIcon('trash', 14)}<span class="lbl">Delete</span></button>`;
+    <button class="btn main" data-sel="apply-all" title="Give every other photo the look of the first selected one">${svgIcon('duplicate', 14)}<span>Apply to all</span></button>
+    <button class="btn" data-sel="fix">${svgIcon('brush', 14)}<span>Fix cut-out</span></button>
+    <button class="btn" data-sel="more" aria-haspopup="menu">${svgIcon('more', 16)}<span>More</span></button>
+    <button class="btn icon" data-sel="clear" title="Clear selection (Esc)" aria-label="Clear selection">${svgIcon('close', 15)}</button>`;
 }
 
 function deleteSelected() {
   const n = store.selection.size;
   if (!n) return;
   store.deleteItems([...store.selection]);
-  toast(`Deleted ${n} image${n === 1 ? '' : 's'}${undoHint}`, 'info', 2600);
+  toast(`Deleted ${n} photo${n === 1 ? '' : 's'}${undoHint}`, 'info', 2600);
 }
 
-function handleSelectionAction(action) {
+/** What fits neither bar. Everything here works on the selection. */
+function openMoreMenu(anchor) {
+  const n = store.selection.size;
+  const run = (action) => () => handleSelectionAction(action);
+  openMenu(anchor, [
+    { label: 'Copy look', icon: 'copy', action: run('copy') },
+    { label: 'Paste look', icon: 'paste', disabled: !store.clipboard, action: run('paste') },
+    { label: 'Redo cut-out', icon: 'scissors', action: run('recut') },
+    { sep: true },
+    ...(n === 1 ? [{ label: 'Duplicate', icon: 'duplicate', action: run('duplicate') }] : []),
+    { label: n === 1 ? 'Export photo…' : `Export ${n} photos…`, icon: 'download', action: run('export') },
+    { sep: true },
+    { label: n === 1 ? 'Delete' : `Delete ${n} photos`, icon: 'trash', danger: true, action: run('delete') },
+  ]);
+}
+
+function endSelection() {
+  selectMode = false;
+  if (store.selection.size) store.clearSelection();
+  else renderSelectionBar();
+}
+
+function handleSelectionAction(action, btn) {
   const first = store.firstSelected;
   if (!first) return;
   switch (action) {
     case 'apply-all': {
       const n = store.applyEditsToAll();
-      if (n > 0) toast(`Applied the look to ${n} image${n === 1 ? '' : 's'}${undoHint}`, 'success');
-      else toast('Add more images first — there is nothing else to apply the look to.', 'info');
+      if (n > 0) toast(`Applied the look to ${n} photo${n === 1 ? '' : 's'}${undoHint}`, 'success');
+      else toast('Add more photos first. There is nothing else to apply the look to.', 'info');
       renderInspector();
       break;
     }
     case 'copy':
       if (store.copyEdits()) {
-        toast(`Copied edits from “${first.name}”`, 'success', 2000);
-        renderSelectionBar();
-        renderInspector();
+        toast(`Copied the look of “${first.name}”`, 'success', 2000);
       }
       break;
     case 'paste': {
       const n = store.pasteEdits();
-      if (n > 0) toast(`Pasted edits onto ${n} image${n === 1 ? '' : 's'}`, 'success', 2200);
-      else toast('Select target images first', 'warning');
+      if (n > 0) toast(`Pasted the look onto ${n} photo${n === 1 ? '' : 's'}`, 'success', 2200);
+      else toast('Copy the look of another photo first', 'warning');
       renderInspector();
       break;
     }
+    case 'fix':
+      if (store.selection.size > 1) toast('Select one photo to fix its cut-out.', 'info');
+      else if (first.status !== 'ready') toast('This photo is still being cut out.', 'info');
+      else fixCutout(first.id);
+      break;
+    case 'more':
+      openMoreMenu(btn);
+      break;
+    case 'export':
+      openExportModal({ selected: true });
+      break;
     case 'recut':
       redoCutouts([...store.selection]);
       break;
     case 'duplicate':
       store.duplicateItem(first.id);
-      toast('Duplicated image', 'success', 1600);
-      break;
-    case 'look':
-      openFocusModal(first.id);
+      toast('Duplicated', 'success', 1600);
       break;
     case 'clear':
-      store.clearSelection();
+      endSelection();
       break;
     case 'delete':
       deleteSelected();
@@ -464,33 +482,45 @@ function handleSelectionAction(action) {
 }
 
 /* ============================================================ Phone: tab bar + editor sheet */
-let selectMode = false; // after a long press, taps add to / remove from the selection
+let selectMode = false; // taps add to / remove from the selection
+let lastSelected = 0;
 
+/** The one bar on phones: what the batch offers, or what the selected photos offer. */
 function updateTabbar() {
-  const n = store.itemCount;
-  const all = n > 0 && store.selection.size === n;
-  const tabs = [
-    ['projects', 'folder', 'Projects', false],
-    ['add', 'plus', 'Add', false],
-    ['edit', 'sliders', 'Edit', !n],
-    ['select', all ? 'close' : 'check', all ? 'Clear' : 'Select all', !n],
-    ['export', 'download', 'Export', !n],
-  ];
+  const n = store.selection.size;
+  const empty = !store.itemCount;
+  const selecting = view === 'workspace' && !empty && (n > 0 || selectMode);
+  document.body.classList.toggle('selecting', selecting);
+  $('selTitle').textContent = n ? `${n} selected` : 'Tap photos to select';
+  $('btnSelAll').disabled = n === store.itemCount;
+  const tabs = selecting
+    ? [
+        ['edit', 'sliders', 'Edit', !n, true],
+        ['fix', 'brush', 'Fix cut-out', !n],
+        ['apply-all', 'duplicate', 'Apply to all', !n],
+        ['more', 'more', 'More', !n],
+      ]
+    : [
+        ['projects', 'folder', 'Projects', false],
+        ['add', 'plus', 'Add', false],
+        ['select', 'check', 'Select', empty],
+        ['export', 'download', 'Export', empty, true],
+      ];
   const html = tabs
-    .map(([id, icon, label, off]) => `<button data-tabbar="${id}" ${off ? 'disabled' : ''}>${svgIcon(icon, 22)}<span>${label}</span></button>`)
+    .map(([id, icon, label, off, main]) => `<button data-tabbar="${id}" class="${main ? 'main' : ''}" ${off ? 'disabled' : ''}>${svgIcon(icon, 22)}<span>${label}</span></button>`)
     .join('');
   if (tabbar._html !== html) tabbar.innerHTML = tabbar._html = html;
 }
 
-function handleTabbar(id) {
+function handleTabbar(id, btn) {
   if (id === 'projects') showProjects();
-  else if (id === 'add') openImportMenu(tabbar.querySelector('[data-tabbar="add"]'));
+  else if (id === 'add') openImportMenu(btn);
   else if (id === 'edit') openEditor();
   else if (id === 'export') openExportModal();
   else if (id === 'select') {
-    if (store.selection.size === store.itemCount) store.clearSelection();
-    else store.selectAll();
-  }
+    selectMode = true;
+    renderSelectionBar();
+  } else handleSelectionAction(id, btn);
 }
 
 function editorOpen() {
@@ -552,7 +582,7 @@ function goBack() {
   if (openMenuEl) closeMenu();
   else if (activeOverlay) (activeOverlay.requestClose || closeOverlay)();
   else if (editorOpen()) closeEditor();
-  else if (view === 'workspace' && store.selection.size) store.clearSelection();
+  else if (view === 'workspace' && (store.selection.size || selectMode)) endSelection();
   else if (view === 'workspace') showProjects();
   else return false;
   return true;
@@ -561,7 +591,7 @@ function goBack() {
 function bindPhoneGestures() {
   tabbar.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-tabbar]');
-    if (btn) handleTabbar(btn.dataset.tabbar);
+    if (btn) handleTabbar(btn.dataset.tabbar, btn);
   });
   stage.addEventListener('click', closeEditor);
   compactQuery.addEventListener('change', closeEditor);
@@ -640,18 +670,18 @@ function buildInspector() {
     inspector.innerHTML = `<div class="insp-empty">
       <div class="big-icon">${svgIcon('sliders', 26)}</div>
       <h3>Nothing selected</h3>
-      <p>Select an image to change its background, layout, shadow, layers and more. Edits apply to every selected image.</p>
-      <button class="btn sm soft" data-insp="select-all">${svgIcon('check', 14)} Select all images</button>
+      <p>Click a photo to edit it. Edits go to every selected photo.</p>
+      <button class="btn sm soft" data-insp="select-all">Select all</button>
     </div>`;
     return;
   }
   const item = sel[0];
   const count = sel.length;
-  const title = count > 1 ? `${count} images selected` : item.name;
+  const title = count > 1 ? `${count} photos selected` : item.name;
   inspector.innerHTML = `<div class="insp-head">
       <div style="min-width:0;flex:1 1 auto">
         <div class="insp-title">${escapeHtml(title)}</div>
-        <div class="insp-sub">${count > 1 ? 'Edits apply to every selected image' : 'Changes save automatically'}</div>
+        <div class="insp-sub">${count > 1 ? 'Edits go to every selected photo' : 'Changes save automatically'}</div>
       </div>
       <button class="icon-btn only-narrow" data-insp="close-inspector" title="Close panel">${svgIcon('close', 18)}</button>
     </div>
@@ -730,8 +760,7 @@ function backgroundTabHtml(doc) {
         <input type="color" id="bgColorPick" class="color-input" value="${currentColorHex(bg)}" title="Pick a custom colour" aria-label="Custom background colour">
         <button class="btn sm" data-insp="bg-color-apply" style="flex:1">Apply colour</button>
       </div>
-      <button class="btn ghost sm" data-insp="set-default-bg" style="margin-top:8px;width:100%">${svgIcon('layers', 14)} Use as background for new imports</button>
-      <p class="hint">Transparent backgrounds export as PNG. “Original photo” keeps the full photo instead of the cut-out subject. Clicking any swatch applies it to every selected image.</p>
+      <button class="btn ghost sm" data-insp="set-default-bg" style="margin-top:8px;width:100%">${svgIcon('layers', 14)} Use for new photos</button>
     </div>`;
 }
 
@@ -748,8 +777,8 @@ function layoutTabHtml(item, doc) {
   const box = item.cutoutBox && item.sourceDims ? subjectBoxSize(item) : null;
   const sizeHint =
     os.type === 'subjectBox'
-      ? `Crops the canvas to the subject's bounding box (${item.cutoutBox && item.sourceDims ? `${box.width} × ${box.height} px` : 'available after the cut-out finishes'}).`
-      : `Keeps each photo's own pixel size (${dims.width} × ${dims.height} px for this image).`;
+      ? `Cropped to the product: ${box ? `${box.width} × ${box.height} px` : 'ready when the cut-out is done'}.`
+      : `Each photo keeps its own size: ${dims.width} × ${dims.height} px here.`;
   return `<div class="panel-section">
       <div class="panel-title">${svgIcon('layout', 14)} Placement</div>
       <div class="seg" style="margin-bottom:10px">
@@ -757,7 +786,7 @@ function layoutTabHtml(item, doc) {
         <button data-insp="placement-original" class="${!isCenter ? 'active' : ''}">Original</button>
       </div>
       <div class="slider-row">
-        <div class="field-label"><span>Inset / padding</span><span class="val" id="plInsetVal">${inset}%</span></div>
+        <div class="field-label"><span>Padding</span><span class="val" id="plInsetVal">${inset}%</span></div>
         <input type="range" id="plInset" min="0" max="30" step="0.5" value="${inset}" ${isCenter ? '' : 'disabled'}>
       </div>
       <div class="seg" style="margin-bottom:10px">
@@ -777,7 +806,7 @@ function layoutTabHtml(item, doc) {
       <div class="panel-title">${svgIcon('expand', 14)} Output size</div>
       <div class="seg" style="margin-bottom:10px">
         <button data-insp="size-original" class="${os.type === 'original' ? 'active' : ''}">Original</button>
-        <button data-insp="size-subject" class="${os.type === 'subjectBox' ? 'active' : ''}">Subject box</button>
+        <button data-insp="size-subject" class="${os.type === 'subjectBox' ? 'active' : ''}">Product only</button>
         <button data-insp="size-custom" class="${os.type === 'custom' ? 'active' : ''}">Custom</button>
       </div>
       ${
@@ -790,7 +819,6 @@ function layoutTabHtml(item, doc) {
             </div>`
           : `<p class="hint" style="margin-top:0">${sizeHint}</p>`
       }
-      <p class="hint">Output size is the canvas each image is composed on. A fixed custom size keeps a batch consistent for marketplaces.</p>
     </div>`;
 }
 
@@ -892,13 +920,13 @@ function adjustTabHtml(doc) {
       <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">
     </div>`;
   return `<div class="panel-section">
-      <div class="panel-title">${svgIcon('sliders', 14)} Image adjustments</div>
+      <div class="panel-title">${svgIcon('sliders', 14)} Adjust</div>
       ${row('adjBrightness', 'Brightness', -100, 100, 1, a.brightness || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
       ${row('adjContrast', 'Contrast', -100, 100, 1, a.contrast || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
       ${row('adjSaturation', 'Saturation', -100, 100, 1, a.saturation || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
       ${row('adjBlur', 'Blur', 0, 20, 0.5, a.blur || 0, (v) => `${v}`)}
       <button class="btn ghost sm" data-insp="reset-adjust" style="width:100%;margin-top:4px">Reset adjustments</button>
-      <p class="hint">Adjustments are applied to the whole composite (background, subject and layers) when previewing and exporting.</p>
+      <p class="hint">Changes the whole picture, background included.</p>
     </div>`;
 }
 
@@ -943,7 +971,7 @@ function shadowTabHtml(doc) {
       <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}" ${dis}>
     </div>`;
   return `<div class="panel-section">
-      <div class="panel-title">${svgIcon('shadow', 14)} Drop shadow style</div>
+      <div class="panel-title">${svgIcon('shadow', 14)} Shadow</div>
       <div class="seg" style="margin-bottom:12px">
         <button data-insp="shadow-none" class="${type === 'none' ? 'active' : ''}">None</button>
         <button data-insp="shadow-soft" class="${type === 'soft' ? 'active' : ''}">Soft</button>
@@ -955,7 +983,6 @@ function shadowTabHtml(doc) {
       ${row('shDx', 'Offset X', -60, 60, 1, sh.dx ?? 0, (v) => `${v}px`)}
       ${row('shDy', 'Offset Y', -60, 60, 1, sh.dy ?? 12, (v) => `${v}px`)}
       <button class="btn ghost sm" data-insp="reset-shadow" style="width:100%;margin-top:4px">Reset shadow</button>
-      <div class="warn-box" style="margin-top:10px">AI Shadow is approximated here with live canvas drop shadows (soft / hard / floating). A production build can swap in a depth-aware shadow model behind the same settings.</div>
     </div>`;
 }
 
@@ -1001,16 +1028,15 @@ function layersTabHtml(item, doc) {
         <button class="tool-btn" data-insp="add-ellipse">${svgIcon('shapes', 18)}Ellipse</button>
         <button class="tool-btn" data-insp="add-star">${svgIcon('sparkles', 18)}Star</button>
         <button class="tool-btn" data-insp="add-image">${svgIcon('image', 18)}Image</button>
-        <button class="tool-btn" data-insp="paste-edits" ${store.clipboard ? '' : 'disabled'}>${svgIcon('paste', 18)}Paste edits</button>
       </div>
-      <p class="hint">Layers are added to every selected image and drawn over the cut-out subject. They travel with the look when you apply edits to other images.</p>
+      <p class="hint">Added on top of every selected photo.</p>
     </div>
     <div class="panel-section">
       <div class="panel-title"><span>Layers</span><span>${layers.length}</span></div>
       ${
         layers.length
           ? `<div class="layer-list">${list}</div>`
-          : `<p class="hint" style="margin-top:0">No layers yet on this image.</p>`
+          : `<p class="hint" style="margin-top:0">No layers yet.</p>`
       }
       ${active ? activeLayerHtml(active) : layers.length ? `<p class="hint">Select a layer above to edit its properties.</p>` : ''}
     </div>`;
@@ -1127,9 +1153,8 @@ function aiTabHtml() {
   const chips = ['Marble counter', 'Wooden table', 'Beach at sunset', 'Studio pastel', 'Dark bokeh'];
   const recent = loadRecentBackgrounds();
   return `<div class="panel-section">
-      <div class="panel-title">${svgIcon('sparkles', 14)} AI Backgrounds</div>
-      <div class="note-box">Offline demo: scenes are painted in your browser from the prompt &amp; seed — no API key needed. Swap <code>generateScenes()</code> in <code>js/ai.js</code> for a real generation endpoint later.</div>
-      <div class="field" style="margin-top:10px">
+      <div class="panel-title">${svgIcon('sparkles', 14)} AI backgrounds</div>
+      <div class="field">
         <label for="aiPrompt">Describe the background</label>
         <textarea class="input" id="aiPrompt" rows="2" placeholder="e.g. beige marble counter with soft morning light">${escapeHtml(aiState.prompt)}</textarea>
       </div>
@@ -1146,11 +1171,10 @@ function aiTabHtml() {
           ? `<div class="ai-candidates">${aiState.candidates
               .map(
                 (c) =>
-                  `<button class="ai-candidate" data-ai-cand="${c.id}" title="Apply this background to the selection"><img alt="Generated background for: ${escapeHtml(c.prompt)}" src="${c.dataUrl}"><span>Apply to selection</span></button>`,
+                  `<button class="ai-candidate" data-ai-cand="${c.id}" title="Apply this background to the selection"><img alt="Generated background for: ${escapeHtml(c.prompt)}" src="${c.dataUrl}"><span>Use this</span></button>`,
               )
-              .join('')}</div>
-            <p class="hint">Seeds ${aiState.candidates.map((c) => c.seed).join(' · ')}. Click a candidate to apply it to the selected image(s); each candidate is a procedural scene generated from your prompt.</p>`
-          : `<p class="hint">Two candidates are generated per prompt with random seeds. Apply one to the selected image(s); it becomes their background layer and can be undone.</p>`
+              .join('')}</div>`
+          : '<p class="hint">Drawn on this device from keywords, so results are simple.</p>'
       }
     </div>
     <div class="panel-section">
@@ -1163,17 +1187,8 @@ function aiTabHtml() {
                   `<button class="recent-item" data-ai-recent="${r.id}" title="${escapeHtml(r.prompt || 'Background')}"><img alt="${escapeHtml(r.prompt || 'Recent background')}" src="${r.dataUrl}"></button>`,
               )
               .join('')}</div>`
-          : `<p class="hint" style="margin-top:0">Backgrounds you apply show up here (stored on this device).</p>`
+          : `<p class="hint" style="margin-top:0">Backgrounds you use show up here.</p>`
       }
-    </div>
-    <div class="panel-section">
-      <div class="panel-title">${svgIcon('duplicate', 14)} Apply the look</div>
-      <div class="input-row">
-        <button class="btn soft sm" data-insp="copy-edits" style="flex:1">${svgIcon('copy', 14)} Copy edits</button>
-        <button class="btn soft sm" data-insp="paste-edits" style="flex:1" ${store.clipboard ? '' : 'disabled'}>${svgIcon('paste', 14)} Paste edits</button>
-      </div>
-      <button class="btn primary sm block" data-insp="apply-all" style="margin-top:8px">${svgIcon('duplicate', 14)} Apply this look to all images</button>
-      <p class="hint">Copies background, placement, output size, shadow, adjustments and layers from the first selected image to every other image. Each image keeps its own photo, and one undo step reverts everything.</p>
     </div>`;
 }
 
@@ -1217,11 +1232,11 @@ async function generateAi(prompt) {
 function applyBackgroundToSelection(bg, message) {
   const n = store.selectedItems.length;
   if (!n) {
-    toast('Select at least one image first', 'warning');
+    toast('Select a photo first', 'warning');
     return false;
   }
   store.applyBackground(bg);
-  if (message) toast(message.replace('{n}', `${n} image${n === 1 ? '' : 's'}`), 'success', 2400);
+  if (message) toast(message.replace('{n}', `${n} photo${n === 1 ? '' : 's'}`), 'success', 2400);
   renderInspector();
   return true;
 }
@@ -1232,13 +1247,13 @@ function applyAiCandidate(cand) {
   const blobId = store.putBlob(blob);
   const bg = { type: 'image', blobId, name: `AI: ${cand.prompt}`, ai: true, prompt: cand.prompt, seed: cand.seed };
   if (!store.selectedItems.length) {
-    toast('Select at least one image first', 'warning');
+    toast('Select a photo first', 'warning');
     return;
   }
   store.applyBackground(bg);
   rememberBackground({ id: cand.id, prompt: cand.prompt, seed: cand.seed, dataUrl: cand.dataUrl });
   const n = store.selectedItems.length;
-  toast(`Applied AI background to ${n} image${n === 1 ? '' : 's'}`, 'success', 2400);
+  toast(`Applied AI background to ${n} photo${n === 1 ? '' : 's'}`, 'success', 2400);
   renderInspector();
   return bg;
 }
@@ -1247,14 +1262,14 @@ function applyRecentBackground(id) {
   const r = loadRecentBackgrounds().find((x) => x.id === id);
   if (!r) return;
   if (!store.selectedItems.length) {
-    toast('Select at least one image first', 'warning');
+    toast('Select a photo first', 'warning');
     return;
   }
   const blob = dataUrlToBlob(r.dataUrl);
   const blobId = store.putBlob(blob);
   store.applyBackground({ type: 'image', blobId, name: `AI: ${r.prompt}`, ai: true, prompt: r.prompt, seed: r.seed });
   const n = store.selectedItems.length;
-  toast(`Applied AI background to ${n} image${n === 1 ? '' : 's'}`, 'success', 2400);
+  toast(`Applied AI background to ${n} photo${n === 1 ? '' : 's'}`, 'success', 2400);
   renderInspector();
 }
 
@@ -1263,7 +1278,7 @@ async function handleInspAction(action, btn) {
   const item = store.firstSelected;
   const needSel = () => {
     if (!item) {
-      toast('Select an image first', 'warning');
+      toast('Select a photo first', 'warning');
       return false;
     }
     return true;
@@ -1433,27 +1448,6 @@ async function handleInspAction(action, btn) {
       generateAi(prompt);
       return;
     }
-    case 'copy-edits':
-      if (!needSel()) return;
-      store.copyEdits();
-      toast('Copied edits', 'success', 1800);
-      renderSelectionBar();
-      renderInspector();
-      return;
-    case 'paste-edits': {
-      const n = store.pasteEdits();
-      if (n > 0) toast(`Pasted edits onto ${n} image${n === 1 ? '' : 's'}`, 'success', 2200);
-      else toast('Select target images first', 'warning');
-      renderInspector();
-      return;
-    }
-    case 'apply-all': {
-      const n = store.applyEditsToAll();
-      if (n > 0) toast(`Applied the look to ${n} image${n === 1 ? '' : 's'}${undoHint}`, 'success');
-      else toast('Add more images first — there is nothing else to apply the look to.', 'info');
-      renderInspector();
-      return;
-    }
   }
 }
 
@@ -1521,7 +1515,7 @@ function renderProjects() {
         <div class="project-card-body">
           <div style="min-width:0;flex:1">
             <div class="pc-name">${escapeHtml(rec.name || 'Untitled batch')}</div>
-            <div class="pc-meta">${count} image${count === 1 ? '' : 's'} · edited ${timeAgo(rec.updatedAt)}</div>
+            <div class="pc-meta">${count} photo${count === 1 ? '' : 's'} · edited ${timeAgo(rec.updatedAt)}</div>
           </div>
         </div>
       </article>`;
@@ -1530,17 +1524,16 @@ function renderProjects() {
   projectsScreen.innerHTML = `<div class="projects-inner">
       <div class="projects-head">
         <div>
-          <h1>Batch projects</h1>
-          <p>Continue where you left off — projects and photos are stored on this device.</p>
+          <h1>Projects</h1>
+          <p>Saved on this device only.</p>
         </div>
         <button class="btn primary" id="projNew">${svgIcon('plus', 16)} New batch</button>
       </div>
       ${
         projects.length
           ? `<div class="projects-grid">${cards}</div>`
-          : `<div class="projects-empty">${svgIcon('folderOpen', 40)}<h2>No projects yet</h2><p>Create a batch and import a few product photos to get started.</p><button class="btn primary" id="projNew2">${svgIcon('plus', 16)} New batch</button></div>`
+          : `<div class="projects-empty">${svgIcon('folderOpen', 40)}<h2>No projects yet</h2><p>Create a batch and add a few product photos.</p><button class="btn primary" id="projNew2">${svgIcon('plus', 16)} New batch</button></div>`
       }
-      <p class="projects-foot">Nothing leaves this device: photos, edits and thumbnails are stored locally.</p>
     </div>`;
   projectsScreen.querySelectorAll('#projNew, #projNew2').forEach((b) => b.addEventListener('click', newBatchFromProjects));
 }
@@ -1601,7 +1594,7 @@ function openProjectMenu(anchor, id) {
       action: () =>
         openConfirmModal({
           title: 'Delete project?',
-          message: `“${rec?.name || 'Untitled batch'}” and its locally stored images will be removed from this device. This cannot be undone.`,
+          message: `“${rec?.name || 'Untitled batch'}” and its photos will be removed from this device. This cannot be undone.`,
           confirmLabel: 'Delete project',
           onConfirm: async () => {
             await store.deleteProject(id);
@@ -1774,7 +1767,6 @@ function renderFocusOverlay() {
           <span class="fname" id="fkName">${escapeHtml(item.name)}</span>
           <button class="btn sm soft" id="fkNext">Next →</button>
         </div>
-        <p class="hint" style="text-align:center">Preview of the current edits. Use Export for full-resolution files.</p>
       </div>
     </div>`,
     {
@@ -1811,16 +1803,16 @@ async function drawFocus() {
   } catch {
     if (token !== focusRenderToken) return;
     const stage = document.getElementById('focusStage');
-    if (stage) stage.innerHTML = '<span class="hint">Could not render this image.</span>';
+    if (stage) stage.innerHTML = '<span class="hint">This photo could not be shown.</span>';
   }
 }
 
 /* ------------------------------------------------ Export modal */
-function openExportModal({ sectionId = null } = {}) {
+function openExportModal({ sectionId = null, selected = false } = {}) {
   const proj = store.project;
   if (!proj) return;
   if (store.itemCount === 0) {
-    toast('Add some images before exporting', 'info');
+    toast('Add photos before exporting', 'info');
     return;
   }
   const total = store.itemCount;
@@ -1833,10 +1825,10 @@ function openExportModal({ sectionId = null } = {}) {
     ['webp', 'WebP'],
   ];
   const upOpts = [
-    [1, '1× (original resolution)'],
-    [2, '2× upscale'],
-    [3, '3× upscale'],
-    [4, '4× upscale'],
+    [1, '1× (original)'],
+    [2, '2×'],
+    [3, '3×'],
+    [4, '4×'],
   ];
   const phone = !!native || isTouch;
   const defaultName = proj.name === 'Untitled batch' || !proj.name ? 'photoroom-batch' : proj.name;
@@ -1844,19 +1836,18 @@ function openExportModal({ sectionId = null } = {}) {
   const overlay = openOverlay(
     `<div class="modal" role="dialog" aria-modal="true" aria-label="Export batch">
       <div class="modal-head">
-        <h2>Export images</h2>
+        <h2>Export</h2>
         <button class="icon-btn sm" id="exClose" title="Close">${svgIcon('close', 16)}</button>
       </div>
       <div class="modal-body">
-        <div class="export-summary">${svgIcon('download', 18)}<span>Renders every image with its current background, layers and adjustments${phone ? '.' : ', then packs the files into one ZIP archive.'}</span></div>
         <div class="field">
-          <label for="exName">${phone ? 'Name' : 'ZIP / folder name'}</label>
+          <label for="exName">${phone ? 'Name' : 'ZIP name'}</label>
           <input class="input" id="exName" type="text" maxlength="80" value="${escapeHtml(defaultName)}" autocomplete="off">
         </div>
         <div class="field ${phone ? '' : 'hidden'}">
           <label for="exPack">Export as</label>
           <select class="input" id="exPack">
-            <option value="images" ${phone ? 'selected' : ''}>Separate images</option>
+            <option value="images" ${phone ? 'selected' : ''}>Separate photos</option>
             <option value="zip" ${phone ? '' : 'selected'}>One ZIP file</option>
           </select>
         </div>
@@ -1866,19 +1857,19 @@ function openExportModal({ sectionId = null } = {}) {
             <select class="input" id="exFormat">${fmtOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
           </div>
           <div class="field">
-            <label for="exUpscale">Upscale</label>
+            <label for="exUpscale">Size</label>
             <select class="input" id="exUpscale">${upOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
           </div>
         </div>
         <div class="field">
-          <label for="exTarget">Images to export</label>
+          <label for="exTarget">Photos</label>
           <select class="input" id="exTarget">
             ${sec ? `<option value="section" selected>Section: ${escapeHtml(sec.name)} (${sec.itemIds.length})</option>` : ''}
-            <option value="all" ${sec ? '' : 'selected'}>All images in batch (${total})</option>
-            ${selN ? `<option value="selected">Selected images (${selN})</option>` : ''}
+            <option value="all" ${sec || selected ? '' : 'selected'}>All photos (${total})</option>
+            ${selN ? `<option value="selected" ${selected ? 'selected' : ''}>Selected photos (${selN})</option>` : ''}
           </select>
         </div>
-        <p class="hint" style="margin-top:2px">File names come from the image names in the grid. 2–4× upscaling enlarges the image with high-quality resampling, up to 4096 px. Keep the app open while large batches render.</p>
+        <p class="hint" style="margin-top:2px">Larger sizes go up to 4096 px and add no detail. Keep the app open while it works.</p>
         <div class="progress-wrap hidden" id="exProgress">
           <div class="progress-track"><div class="progress-fill" id="exFill"></div></div>
           <div class="progress-text"><span class="pt-name" id="exStep">Starting…</span><span id="exPct">0%</span></div>
@@ -1953,7 +1944,7 @@ function openExportModal({ sectionId = null } = {}) {
     const upscale = +q('exUpscale').value || 1;
     const pack = q('exPack').value;
     const allowSleep = await keepAwake();
-    setProgress(1, `Preparing ${ids.length} image${ids.length === 1 ? '' : 's'}…`);
+    setProgress(1, `Preparing ${ids.length} photo${ids.length === 1 ? '' : 's'}…`);
     try {
       const res = await store.exportItems(
         { ids, folderName, format, upscale, pack },
@@ -1974,9 +1965,9 @@ function openExportModal({ sectionId = null } = {}) {
         openExportReady(res);
       } else {
         await saveFiles(res.files, res.name);
-        toast(`Exported ${res.count} image${res.count === 1 ? '' : 's'} → ${res.files[0].name}`, 'success', 4400);
+        toast(`Exported ${res.count} photo${res.count === 1 ? '' : 's'} → ${res.files[0].name}`, 'success', 4400);
       }
-      if (res.failed > 0) toast(`${res.failed} image${res.failed === 1 ? '' : 's'} could not be rendered and were skipped.`, 'warning', 5200);
+      if (res.failed > 0) toast(`${res.failed} photo${res.failed === 1 ? '' : 's'} could not be rendered and were skipped.`, 'warning', 5200);
     } catch (e) {
       running = false;
       if (e instanceof CancelError || e?.name === 'CancelError') {
@@ -2001,7 +1992,7 @@ function openExportModal({ sectionId = null } = {}) {
  * Browsers also only allow sharing right after a tap, not after a long render.
  */
 function openExportReady(res) {
-  const what = res.files.length === 1 ? res.files[0].name : `${res.files.length} images`;
+  const what = res.files.length === 1 ? res.files[0].name : `${res.files.length} photos`;
   const share = canShare(res.files);
   // On iPhone, a download inside a Home Screen app opens a page with no way back.
   // The share sheet already offers Save Images and Save to Files.
@@ -2046,10 +2037,10 @@ async function handlePickedFiles(list, { targetSectionId = null } = {}) {
   const before = noticeCount;
   const res = await store.addFiles(list, { targetSectionId });
   if (res.added > 0) {
-    toast(`Added ${res.added} image${res.added === 1 ? '' : 's'} — cutting out subjects…`, 'success', 2600);
+    toast(`Added ${res.added} photo${res.added === 1 ? '' : 's'}. Cutting out…`, 'success', 2600);
   }
   if (res.added === 0 && res.skipped > 0 && noticeCount === before) {
-    toast('No supported images found (PNG, JPG, WebP, AVIF, GIF, BMP).', 'warning', 4000);
+    toast('No supported photos found (PNG, JPG, WebP, AVIF, GIF, BMP).', 'warning', 4000);
   } else if (res.added > 0 && res.skipped > 0) {
     toast(`${res.skipped} unsupported file${res.skipped === 1 ? ' was' : 's were'} skipped.`, 'info', 3200);
   }
@@ -2062,11 +2053,11 @@ function openImportMenu(anchor) {
     input.click();
   };
   openMenu(anchor, [
-    { label: isTouch ? 'Choose photos' : 'Images…', icon: 'image', action: pick(fileInput) },
+    { label: 'Choose photos', icon: 'image', action: pick(fileInput) },
     ...(isTouch ? [{ label: 'Take a photo', icon: 'camera', action: pick(cameraInput) }] : []),
-    ...(canPickFolder ? [{ label: 'Folder…', icon: 'folder', action: pick(folderInput) }] : []),
+    ...(canPickFolder ? [{ label: 'Choose a folder', icon: 'folder', action: pick(folderInput) }] : []),
     { sep: true },
-    { label: 'Demo images (12)', icon: 'sparkles', action: importDemo },
+    { label: '12 demo photos', icon: 'sparkles', action: importDemo },
   ]);
 }
 
@@ -2083,10 +2074,10 @@ async function importDemo() {
     }
     const files = await makeDemoFiles(12);
     const res = await store.addFiles(files);
-    if (res.added > 0) toast(`Added ${res.added} demo product photos — cutting out subjects…`, 'success', 2800);
+    if (res.added > 0) toast(`Added ${res.added} demo photos. Cutting them out…`, 'success', 2800);
   } catch (e) {
     console.error(e);
-    toast(`Could not create demo images: ${e?.message || e}`, 'danger', 4200);
+    toast(`Could not create demo photos: ${e?.message || e}`, 'danger', 4200);
   } finally {
     demoBusy = false;
     if (btn) btn.disabled = false;
@@ -2165,97 +2156,77 @@ function openTileMenu(anchor, id) {
   const item = store.project?.items[id];
   if (!item) return;
   openMenu(anchor, [
+    { label: 'Fix cut-out', icon: 'brush', disabled: item.status !== 'ready', action: () => fixCutout(id) },
     { label: 'Quick look', icon: 'expand', action: () => openFocusModal(id) },
     {
-      label: 'Open a copy in Studio',
-      icon: 'edit',
+      label: 'Open copy in Studio',
+      icon: 'image',
       disabled: item.status !== 'ready',
       action: async () => {
         await store.flush();
         location.href = `./studio.html?batch=${encodeURIComponent(store.project.id)}&item=${encodeURIComponent(id)}`;
       },
     },
+    { sep: true },
+    { label: 'Duplicate', icon: 'duplicate', action: () => store.duplicateItem(id) },
     {
       label: 'Rename…',
       icon: 'edit',
       action: () =>
         openInputModal({
-          title: 'Rename image',
-          label: 'Image name (used as export file name)',
+          title: 'Rename photo',
+          label: 'Name (also the exported file name)',
           initial: item.name,
           placeholder: 'e.g. Red shoe, front',
           confirmLabel: 'Rename',
-          onSave: (v) => {
-            store.renameItem(id, v);
-            toast(`Renamed to “${v}”`, 'success', 1800);
-          },
+          onSave: (v) => store.renameItem(id, v),
         }),
     },
     {
-      label: 'Copy edits',
-      icon: 'copy',
-      action: () => {
-        if (store.copyEdits(id)) {
-          toast(`Copied edits from “${item.name}”`, 'success', 2000);
-          renderSelectionBar();
-          renderInspector();
-        }
-      },
-    },
-    {
-      label: 'Paste edits here',
-      icon: 'paste',
-      disabled: !store.clipboard,
-      action: () => {
-        const n = store.pasteEdits([id]);
-        if (n > 0) toast(`Pasted edits onto “${item.name}”`, 'success', 2000);
-      },
-    },
-    { label: 'Duplicate', icon: 'duplicate', action: () => store.duplicateItem(id) },
-    { label: 'Fix cut-out', icon: 'brush', disabled: item.status !== 'ready', action: () => fixCutout(id) },
-    { label: 'Redo cut-out', icon: 'scissors', disabled: item.status === 'processing', action: () => redoCutouts([id]) },
-    { sep: true },
-    {
-      label: 'Apply this look to all',
-      icon: 'duplicate',
-      action: () => {
-        if (!store.selection.has(id)) store.selectItem(id);
-        const n = store.applyEditsToAll(id);
-        if (n > 0) toast(`Applied the look to ${n} image${n === 1 ? '' : 's'}${undoHint}`, 'success');
-        else toast('Add more images first — there is nothing else to apply the look to.', 'info');
-        renderInspector();
-      },
-    },
-    {
-      label: 'Download section as ZIP',
-      icon: 'download',
-      action: () => {
-        const sec = store.project.sections.find((s) => s.itemIds.includes(id));
-        if (sec) openExportModal({ sectionId: sec.id });
-      },
-    },
-    { sep: true },
-    {
-      label: 'Delete image',
+      label: 'Delete',
       icon: 'trash',
       danger: true,
       action: () => {
-        if (!store.selection.has(id)) store.selectItem(id);
-        deleteSelected();
+        store.deleteItems([id]);
+        toast(`Deleted 1 photo${undoHint}`, 'info', 2600);
       },
     },
   ]);
 }
 
-function openSectionMenu(anchor, sec, index) {
-  const last = store.project.sections.length - 1;
-  // The menu reuses the desktop buttons, which phones hide to save room.
-  const press = (action) => () => anchor.parentElement.querySelector(`[data-action="${action}"]`)?.click();
+function renameSection(sec) {
+  openInputModal({
+    title: 'Rename section',
+    label: 'Section name',
+    initial: sec.name,
+    placeholder: 'e.g. Summer collection',
+    confirmLabel: 'Rename',
+    onSave: (v) => store.renameSection(sec.id, v),
+  });
+}
+
+function removeSection(sec) {
+  const n = sec.itemIds.length;
+  store.deleteSection(sec.id);
+  toast(`Section “${sec.name}” removed${n ? `. ${n} photo${n === 1 ? '' : 's'} moved to the next section` : ''}`, 'info', 3200);
+}
+
+function openSectionMenu(anchor, sec) {
+  const { sections } = store.project;
+  const index = sections.indexOf(sec);
+  const several = sections.length > 1;
   openMenu(anchor, [
-    { label: 'Export section', icon: 'download', action: press('section-export') },
-    { label: 'Move up', icon: 'arrowUp', disabled: index === 0, action: press('section-up') },
-    { label: 'Move down', icon: 'arrowDown', disabled: index === last, action: press('section-down') },
-    ...(last > 0 ? [{ sep: true }, { label: 'Remove section', icon: 'trash', danger: true, action: press('section-delete') }] : []),
+    { label: 'Select all here', icon: 'check', disabled: !sec.itemIds.length, action: () => store.selectSection(sec.id) },
+    { label: 'Export section…', icon: 'download', disabled: !sec.itemIds.length, action: () => openExportModal({ sectionId: sec.id }) },
+    { label: 'Rename…', icon: 'edit', action: () => renameSection(sec) },
+    ...(several
+      ? [
+          { label: 'Move up', icon: 'arrowUp', disabled: index === 0, action: () => store.moveSection(sec.id, -1) },
+          { label: 'Move down', icon: 'arrowDown', disabled: index === sections.length - 1, action: () => store.moveSection(sec.id, 1) },
+          { sep: true },
+          { label: 'Remove section', icon: 'trash', danger: true, action: () => removeSection(sec) },
+        ]
+      : []),
   ]);
 }
 
@@ -2269,10 +2240,10 @@ async function onGridClick(e) {
     const itemId = tileEl?.dataset.id;
     const sectionId = sectionEl?.dataset.section;
     const sec = sectionId ? store.project.sections.find((s) => s.id === sectionId) : null;
-    const sectionIndex = sec ? store.project.sections.indexOf(sec) : -1;
 
     if (action === 'tile-check') {
       e.stopPropagation();
+      if (isTouch) selectMode = true; // the next taps on photos add to the selection too
       store.selectItem(itemId, { toggle: true });
       return;
     }
@@ -2284,8 +2255,6 @@ async function onGridClick(e) {
     }
     if (action === 'tile-more') {
       e.stopPropagation();
-      // Keep an existing multi-selection; only select this tile if it is not selected yet.
-      if (!store.selection.has(itemId)) store.selectItem(itemId);
       openTileMenu(actionEl, itemId);
       return;
     }
@@ -2296,48 +2265,11 @@ async function onGridClick(e) {
       }
       return;
     }
-    if (action === 'section-select') {
-      if (sec) store.selectSection(sec.id);
-      return;
-    }
     if (action === 'section-more') {
-      if (sec) openSectionMenu(actionEl, sec, sectionIndex);
+      if (sec) openSectionMenu(actionEl, sec);
       return;
     }
-    if (action === 'section-up') {
-      if (sec) store.moveSection(sec.id, -1);
-      return;
-    }
-    if (action === 'section-down') {
-      if (sec) store.moveSection(sec.id, 1);
-      return;
-    }
-    if (action === 'section-export') {
-      if (sec) openExportModal({ sectionId: sec.id });
-      return;
-    }
-    if (action === 'section-delete') {
-      if (sec) {
-        const n = sec.itemIds.length;
-        const name = sec.name;
-        store.deleteSection(sec.id);
-        toast(`Section “${name}” removed${n ? ` — ${n} image${n === 1 ? '' : 's'} moved to the neighbouring section` : ''}`, 'info', 3200);
-      }
-      return;
-    }
-    if (action === 'section-rename') {
-      if (sec) {
-        openInputModal({
-          title: 'Rename section',
-          label: 'Section name',
-          initial: sec.name,
-          placeholder: 'e.g. Summer collection',
-          confirmLabel: 'Rename',
-          onSave: (v) => store.renameSection(sec.id, v),
-        });
-      }
-      return;
-    }
+    if (action === 'section-rename' && sec) renameSection(sec);
     return;
   }
 
@@ -2421,10 +2353,7 @@ function bindEvents() {
   $('btnUndo').addEventListener('click', () => store.undo());
   $('btnRedo').addEventListener('click', () => store.redo());
   $('btnExport').addEventListener('click', () => openExportModal());
-  $('btnProjects').addEventListener('click', () => {
-    if (view === 'workspace') showProjects();
-    else newBatchFromProjects();
-  });
+  $('btnProjects').addEventListener('click', showProjects);
   $('btnImport').addEventListener('click', (e) => {
     e.stopPropagation();
     openImportMenu($('btnImport'));
@@ -2449,9 +2378,24 @@ function bindEvents() {
   // With an explicit list (no HEIC), iOS converts photos to JPG while picking.
   if (isIOS) for (const input of [fileInput, layerImageInput, bgImageInput]) input.accept = 'image/jpeg,image/png,image/webp,image/gif';
   $('installHint').classList.toggle('hidden', !showInstallHint || !!localStorage.getItem('installHintClosed'));
+  $('installHintClose').innerHTML = svgIcon('close', 18);
   $('installHintClose').addEventListener('click', () => {
     localStorage.setItem('installHintClosed', '1');
     $('installHint').classList.add('hidden');
+  });
+  $('installHintHow').addEventListener('click', () => {
+    openOverlay(`<div class="modal" role="dialog" aria-modal="true" aria-label="Install the app">
+      <div class="modal-head"><h2>Install the app</h2></div>
+      <div class="modal-body"><ol style="margin:0;padding-left:20px;line-height:1.8"><li>In Safari, tap <b>Share</b> (it may be under <b>•••</b>).</li><li>Tap <b>Add to Home Screen</b>, then <b>Add</b>.</li></ol>
+        <p class="hint">Do this first: projects made here do not move to the installed app.</p></div>
+      <div class="modal-foot"><button class="btn primary" id="howOk">OK</button></div>
+    </div>`).querySelector('#howOk').onclick = closeOverlay;
+  });
+  $('btnSelClose').innerHTML = svgIcon('close', 20);
+  $('btnSelClose').addEventListener('click', endSelection);
+  $('btnSelAll').addEventListener('click', () => {
+    selectMode = true;
+    store.selectAll();
   });
   bindPhoneGestures();
   native?.onBack(goBack);
@@ -2493,14 +2437,14 @@ function bindEvents() {
     bgImageInput.value = '';
     if (!file) return;
     if (!store.selectedItems.length) {
-      toast('Select an image first', 'warning');
+      toast('Select a photo first', 'warning');
       return;
     }
     try {
       await store.setBackgroundImageBlob(file, file.name);
       renderInspector();
       const n = store.selectedItems.length;
-      toast(`Custom background applied to ${n} image${n === 1 ? '' : 's'}`, 'success', 2400);
+      toast(`Custom background applied to ${n} photo${n === 1 ? '' : 's'}`, 'success', 2400);
     } catch (e) {
       toast(`Could not apply background image: ${e?.message || e}`, 'danger');
     }
@@ -2636,7 +2580,7 @@ function bindEvents() {
         if (activeOverlay.dismissible) closeOverlay();
         return;
       }
-      if (store.selection.size) store.clearSelection();
+      if (store.selection.size || selectMode) endSelection();
       return;
     }
     if (activeOverlay) return;
@@ -2668,7 +2612,7 @@ function bindEvents() {
       if (first) {
         e.preventDefault();
         store.duplicateItem(first.id);
-        toast('Duplicated image', 'success', 1600);
+        toast('Duplicated', 'success', 1600);
       }
       return;
     }
@@ -2718,7 +2662,7 @@ init().catch((e) => {
   document.body.insertAdjacentHTML(
     'beforeend',
     `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;z-index:999;padding:24px;text-align:center">
-      <div><h2 style="margin:0 0 8px">Could not start the app</h2><p style="color:#6b7280;max-width:460px">${escapeHtml(e?.message || String(e))}</p></div>
+      <div><h2 style="margin:0 0 8px">Could not start the app</h2><p style="color:#5e5e5e;max-width:460px">${escapeHtml(e?.message || String(e))}</p></div>
     </div>`,
   );
 });
