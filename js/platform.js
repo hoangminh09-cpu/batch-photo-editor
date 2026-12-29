@@ -67,6 +67,15 @@ export async function keepAwake() {
 
 /** Ask the browser not to evict saved projects, and enable offline use on the web. */
 export function setupPlatform() {
+  if (isTouch) document.addEventListener('touchstart', () => {}, { passive: true }); // without it, iPhone Safari shows no pressed state
+  // Light and dark swap at once, instead of some parts fading behind the rest.
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    const style = document.createElement('style');
+    style.textContent = '*, *::before, *::after { transition: none !important; }';
+    document.head.append(style);
+    void document.body.offsetHeight;
+    requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
+  });
   document.documentElement.classList.toggle('is-native', isNative);
   document.documentElement.classList.toggle('is-touch', isTouch);
   if (isNative || isTouch) navigator.storage?.persist?.().catch(() => {});

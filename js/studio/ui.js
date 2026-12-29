@@ -1,5 +1,5 @@
 /** Toasts, dialogs, menus and file pickers for the Studio page. */
-import { escapeHtml, svgIcon } from '../util.js';
+import { escapeHtml, leave, placeMenu, showBackdrop, svgIcon } from '../util.js';
 import { isIOS } from '../platform.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -11,10 +11,7 @@ export function toast(message, type = 'info', ms = 3400) {
   el.className = `toast ${type}`;
   el.textContent = message;
   $('toasts').append(el);
-  setTimeout(() => {
-    el.classList.add('leaving');
-    setTimeout(() => el.remove(), 220);
-  }, ms);
+  setTimeout(() => leave(el), ms);
 }
 
 let modalClose = null;
@@ -32,13 +29,13 @@ export function openModal(title, body, { foot = '', wide = false, onClose } = {}
   const before = document.activeElement;
   modalClose = () => {
     modalClose = null;
-    back.remove();
+    leave(back);
     before?.focus?.();
     onClose?.();
   };
   back.addEventListener('pointerdown', (e) => e.target === back && closeModal());
   back.addEventListener('click', (e) => e.target.closest('[data-close]') && closeModal());
-  $('modalRoot').append(back);
+  showBackdrop($('modalRoot'), back);
   return back;
 }
 
@@ -94,14 +91,11 @@ export function openMenu(anchor, items) {
     menu.append(b);
   }
   document.body.append(menu);
-  const r = anchor.getBoundingClientRect();
-  menu.style.left = `${Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, r.right - menu.offsetWidth))}px`;
-  const top = r.bottom + 6;
-  menu.style.top = `${top + menu.offsetHeight > innerHeight - 8 ? Math.max(8, r.top - menu.offsetHeight - 6) : top}px`;
+  placeMenu(menu, anchor);
   const outside = (e) => !menu.contains(e.target) && closeMenu();
   menuClose = () => {
     menuClose = null;
-    menu.remove();
+    leave(menu);
     document.removeEventListener('pointerdown', outside, true);
   };
   document.addEventListener('pointerdown', outside, true);

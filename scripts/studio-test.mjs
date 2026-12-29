@@ -533,14 +533,20 @@ const scenarios = {
     const page = await open(pixel);
     await page.shot('phone-home');
     await page.fits('phone home');
-    const top = async (where, colour) => check((await page.evaluate(topEdge)) === colour, `${where}: ${await page.evaluate(topEdge)}`);
-    await top('home', 'rgb(243, 253, 248)');
+    const top = async (where, light = 'rgb(255, 255, 255)', dark = 'rgb(28, 28, 28)') => {
+      for (const [colorScheme, colour] of [['dark', dark], ['light', light]]) {
+        await page.emulateMedia({ colorScheme });
+        const got = await page.evaluate(topEdge);
+        check(got === colour, `${where}, ${colorScheme}: ${got}`);
+      }
+    };
+    await top('home');
     await page.evaluate(() => document.querySelector('#home').scrollTo(0, 200));
-    await top('home, scrolled', 'rgb(243, 253, 248)');
+    await top('home, scrolled');
     await page.begin('shadows', 0);
     await page.shot('phone-editor');
     await page.fits('phone editor');
-    await top('editor', 'rgb(243, 253, 248)');
+    await top('editor');
     check(await page.isVisible('#btnExport'), 'Export must be reachable on a phone');
     const rail = await page.evaluate(() => { const r = document.querySelector('#rail'); return [r.children.length, r.scrollWidth <= r.clientWidth]; });
     check(rail[0] === 5 && rail[1], `all five tabs should fit: ${rail}`);
@@ -565,7 +571,7 @@ const scenarios = {
     await page.locator('[data-act="cutout"]').tap();
     await page.shot('phone-cutout');
     await page.fits('phone tool');
-    await top('tool', 'rgb(24, 16, 42)');
+    await top('tool', 'rgb(11, 11, 11)', 'rgb(11, 11, 11)');
     await page.evaluate(() => window.__studio.goBack());
     await page.waitForSelector('#tool', { state: 'hidden' });
     return page;

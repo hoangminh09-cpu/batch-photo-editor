@@ -112,6 +112,25 @@ const scenarios = {
     check(await page.evaluate(() => { const t = document.querySelector('.insp-tabs'); return t.scrollHeight <= t.clientHeight; }), 'editor tabs are clipped');
     const [stage, sheet] = await Promise.all(['.stage-canvas canvas', '.inspector'].map((s) => page.locator(s).boundingBox()));
     check(stage.y + stage.height <= sheet.y, 'the preview must not be covered by the sheet');
+    // The sheet follows a finger on its header: a short drag returns, one past halfway closes.
+    const touch = await page.context().newCDPSession(page);
+    const drag = async (by) => {
+      const send = (type, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 120, y }] });
+      await send('touchStart', sheet.y + 24);
+      for (let i = 1; i <= 8; i++) await send('touchMove', sheet.y + 24 + (by * i) / 8);
+      const moved = (await page.locator('.inspector').boundingBox()).y - sheet.y;
+      await page.waitForTimeout(150); // held still, so not a flick
+      await send('touchEnd');
+      return Math.round(moved);
+    };
+    const moved = await drag(80);
+    check(moved === 80, `the sheet should follow the finger 80px, not ${moved}px`);
+    await page.waitForTimeout(500);
+    check(Math.abs((await page.locator('.inspector').boundingBox()).y - sheet.y) < 1, 'a short drag should let the sheet go back');
+    await drag(sheet.height * 0.6);
+    await page.waitForSelector('.inspector', { state: 'hidden' });
+    await page.tap('[data-tabbar="edit"]');
+    await page.waitForTimeout(500);
     await page.tap('[data-tab="layers"]');
     await page.tap('[data-insp="add-text"]');
     await page.fill('#lyText', 'SALE');
@@ -224,7 +243,17 @@ const scenarios = {
     await page.click('.menu-item:has-text("Select all here")');
     check(await page.evaluate(() => window.__rePhotoroom.store.selection.size === 12), 'the section menu should select its photos');
     await page.click('[data-sel="clear"]');
-    check(!(await page.isVisible('#selectionBar')), 'Clear should hide the bar');
+    await page.waitForSelector('#selectionBar', { state: 'hidden' });
+    // Quick look pages inside one dialog, so the page behind it does not flash.
+    await page.evaluate(() => window.__rePhotoroom.openFocusModal());
+    await page.waitForSelector('#focusStage canvas');
+    const look = await page.$('.modal-backdrop');
+    const first = await page.innerText('#fkName');
+    await page.click('#fkNext');
+    await page.waitForFunction((name) => document.querySelector('#fkName').textContent !== name, first);
+    check(await look.evaluate((el) => el.isConnected), 'Next should stay in the same dialog');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.modal-backdrop', { state: 'detached' });
     await page.click('#btnExport');
     const [download] = await Promise.all([page.waitForEvent('download'), page.click('#exStart')]);
     check(download.suggestedFilename() === 'photoroom-batch.zip', `unexpected download ${download.suggestedFilename()}`);
@@ -703,14 +732,14 @@ const scenarios = {
     await page.fill('#sizeSearch', 'amaz');
     check((await page.locator('.size-row').count()) === 1, 'the search should narrow the list');
     await page.tap('.size-row');
-    check(!(await page.locator('.modal').count()), 'choosing a size should close the list');
+    check(!(await page.locator('.modal-backdrop:not(.leaving)').count()), 'choosing a size should close the list');
     const sizes = await page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().slice(0, 3).map(({ doc: { outputSize: o } }) => (o.type === 'custom' ? `${o.width}x${o.height}` : o.type)));
     check(sizes.join() === '2000x2000,2000x2000,1512x1512', `sizes: ${sizes}`);
     check((await page.inputValue('#outW')) === '2000', 'the chosen size should show under Custom');
     await page.tap('[data-insp="size-list"]');
     check((await page.locator('.size-row.active').innerText()).startsWith('Amazon'), 'the current size should be marked');
     await page.evaluate(() => window.__rePhotoroom.goBack());
-    check(!(await page.locator('.modal').count()), 'back should close the list');
+    check(!(await page.locator('.modal-backdrop:not(.leaving)').count()), 'back should close the list');
     await page.tap('[data-insp="size-original"]');
     check(await page.evaluate(() => window.__rePhotoroom.store.firstSelected.doc.outputSize.type === 'original'), 'Original should still work');
     return page;
@@ -735,7 +764,14 @@ const scenarios = {
     check(await page.isVisible('#installHint'), 'the install hint should show in Safari');
     await page.shot('11-iphone');
     await page.noOverflow('iphone home');
-    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `home: ${await page.evaluate(topEdge)}`);
+    const top = async (where) => {
+      for (const [colorScheme, colour] of [['dark', 'rgb(28, 28, 28)'], ['light', 'rgb(255, 255, 255)']]) {
+        await page.emulateMedia({ colorScheme });
+        const got = await page.evaluate(topEdge);
+        check(got === colour, `${where}, ${colorScheme}: ${got}`);
+      }
+    };
+    await top('home');
     await page.tap('#installHintHow');
     await page.tap('#howOk');
     await page.tap('#installHintClose');
@@ -748,13 +784,13 @@ const scenarios = {
     await page.waitForFunction(() => window.__rePhotoroom?.store.project);
     await page.shot('11-iphone-batch');
     await page.noOverflow('iphone');
-    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `empty batch: ${await page.evaluate(topEdge)}`);
+    await top('empty batch');
     await importDemo(page);
     await page.locator('.tile').first().tap();
-    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `photo selected: ${await page.evaluate(topEdge)}`);
+    await top('photo selected');
     await page.tap('[data-tabbar="edit"]');
     await page.waitForSelector('.stage-canvas canvas');
-    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `editing: ${await page.evaluate(topEdge)}`);
+    await top('editing');
     await page.tap('[data-preset="pastelBlue"]');
     await page.tap('[data-tab="adjust"]');
     const pixel = () => page.evaluate(() => document.querySelector('.stage-canvas canvas').getContext('2d').getImageData(3, 3, 1, 1).data[0]);

@@ -104,7 +104,7 @@ function editPanel() {
       ${l.maskId ? act('cutout', 'Fix cut-out', 'brush') : act('removebg', 'Cut-out', 'scissors')}
       ${act('retouch', 'Retouch', 'edit')}${act('crop', 'Crop', 'crop')}${act('aienhance', 'Enhance', 'star')}
       ${act('relight', 'Match background', 'palette', f.gain ? 'hot' : '')}${act('replace', 'Replace', 'image')}</div>
-      <div class="under-tools">${l.maskId ? '<button class="btn ghost sm" data-act="restorebg">Restore background</button>' : '<button class="btn ghost sm" data-act="cutout">Cut out by hand</button>'}</div>
+      <div class="under-tools">${l.maskId ? '<button class="btn sm" data-act="restorebg">Restore background</button>' : '<button class="btn sm" data-act="cutout">Cut out by hand</button>'}</div>
       ${toggle('Improve lighting', 'Brightens dark photos', 'L.fx.adjust.light', 'sun')}`);
   }
   if (l.type === 'text') {

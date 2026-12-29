@@ -516,7 +516,7 @@ export async function aiEnhance(source) {
       const show = ({ download, done: n, total, left }) => {
         if (active !== api) return;
         const pct = n ? (n / total) * 100 : download || 0;
-        api.$('.enhance-run .progress-fill').style.width = `${pct}%`;
+        api.$('.enhance-run .progress-fill').style.scale = `${pct}% 1`;
         if (!n) text.textContent = download < 100 ? `Loading the model: ${download}%` : 'Starting…';
         else {
           text.textContent = `Enhancing: ${Math.round(pct)}%${n < total ? `, about ${left < 60 ? `${Math.max(1, Math.round(left))} s` : `${Math.ceil(left / 60)} min`} left` : ''}`;

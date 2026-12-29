@@ -117,8 +117,23 @@ let raf = 0;
 export function layoutStage() {
   if (!ed.doc || !stage.clientWidth) return;
   const { doc } = ed;
-  const m = innerWidth < 900 ? 20 : 48;
-  const fit = Math.min((stage.clientWidth - m * 2) / doc.w, (stage.clientHeight - m * 2) / doc.h);
+  const narrow = innerWidth < 900;
+  const m = narrow ? 20 : 48;
+  const fitIn = (w, h) => Math.min((w - m * 2) / doc.w, (h - m * 2) / doc.h);
+  let fit = fitIn(stage.clientWidth, stage.clientHeight);
+  ed.ox = ed.oy = 0;
+  if (narrow) {
+    // Keep the zoom buttons off the photo and its handles: beside it or below it, whichever leaves it larger.
+    const bar = 48;
+    const handle = 14; // room for the rotate handle
+    const beside = fitIn(stage.clientWidth - bar, stage.clientHeight - handle);
+    const below = fitIn(stage.clientWidth, stage.clientHeight - bar);
+    const side = beside >= below;
+    fit = side ? beside : below;
+    if (side) Object.assign(ed, { ox: -bar / 2, oy: -handle / 2 });
+    else ed.oy = -bar / 2;
+    stage.querySelector('.stage-tools').classList.toggle('side', side);
+  } else stage.querySelector('.stage-tools').classList.remove('side');
   ed.css = Math.max(0.01, fit * ed.zoom);
   const w = doc.w * ed.css;
   const h = doc.h * ed.css;
@@ -127,7 +142,7 @@ export function layoutStage() {
   ed.px = clamp(ed.px, -mx, mx);
   ed.py = clamp(ed.py, -my, my);
   const frame = $('frame');
-  Object.assign(frame.style, { width: `${w}px`, height: `${h}px`, transform: `translate(${ed.px}px, ${ed.py}px)` });
+  Object.assign(frame.style, { width: `${w}px`, height: `${h}px`, transform: `translate(${ed.px + ed.ox}px, ${ed.py + ed.oy}px)` });
   const cap = isTouch ? 1000 : 1400;
   const scale = Math.min(ed.css * Math.min(2, devicePixelRatio || 1), cap / Math.max(doc.w, doc.h));
   const cw = Math.max(1, Math.round(doc.w * scale));
@@ -248,8 +263,8 @@ function bindStage() {
   };
   const zoomTo = (z, cx, cy) => {
     const r = stage.getBoundingClientRect();
-    const x = cx - r.left - r.width / 2;
-    const y = cy - r.top - r.height / 2;
+    const x = cx - r.left - r.width / 2 - ed.ox;
+    const y = cy - r.top - r.height / 2 - ed.oy;
     const next = clamp(z, 0.3, 8);
     ed.px = x - ((x - ed.px) * next) / ed.zoom;
     ed.py = y - ((y - ed.py) * next) / ed.zoom;
@@ -258,7 +273,7 @@ function bindStage() {
   };
   ed.zoomBy = (f) => {
     const r = stage.getBoundingClientRect();
-    if (f) zoomTo(ed.zoom * f, r.left + r.width / 2, r.top + r.height / 2);
+    if (f) zoomTo(ed.zoom * f, r.left + r.width / 2 + ed.ox, r.top + r.height / 2 + ed.oy);
     else {
       Object.assign(ed, { zoom: 1, px: 0, py: 0 });
       layoutStage();

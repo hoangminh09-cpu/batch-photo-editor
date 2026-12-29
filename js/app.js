@@ -35,6 +35,9 @@ import {
   rgbaToHex,
   deepClone,
   timeAgo,
+  leave,
+  placeMenu,
+  showBackdrop,
 } from './util.js';
 
 /* ============================================================ DOM refs */
@@ -84,10 +87,7 @@ function toast(message, type = 'info', ms = 3400) {
   el.className = `toast ${type}`;
   el.textContent = message;
   box.appendChild(el);
-  setTimeout(() => {
-    el.classList.add('leaving');
-    setTimeout(() => el.remove(), 240);
-  }, ms);
+  setTimeout(() => leave(el), ms);
 }
 
 /* ============================================================ Helpers */
@@ -603,17 +603,34 @@ function bindPhoneGestures() {
   stage.addEventListener('click', closeEditor);
   compactQuery.addEventListener('change', closeEditor);
 
-  // Swipe the sheet header down to close it.
-  let swipeY = null;
+  // Drag the sheet down by its header. Past halfway, or with a flick, it closes; otherwise it goes back.
+  const sideways = window.matchMedia('(orientation: landscape) and (max-height: 560px)'); // the sheet is a side panel then
+  let drag = null; // { y: finger, shift: how far the sheet is down, speed: px per ms, time }
   inspector.addEventListener('touchstart', (e) => {
-    swipeY = e.target.closest('.insp-head') ? e.touches[0].clientY : null;
+    if (e.touches.length > 1 || !e.target.closest('.insp-head') || !editorOpen()) return;
+    const shift = sideways.matches ? 0 : new DOMMatrix(getComputedStyle(inspector).transform).m42;
+    drag = { y: e.touches[0].clientY, shift, speed: 0, time: e.timeStamp };
   }, { passive: true });
   inspector.addEventListener('touchmove', (e) => {
-    if (swipeY !== null && e.touches[0].clientY - swipeY > 50) {
-      swipeY = null;
-      closeEditor();
-    }
+    if (!drag) return;
+    const y = e.touches[0].clientY;
+    drag.speed = (y - drag.y) / Math.max(1, e.timeStamp - drag.time);
+    drag.shift = Math.max(0, drag.shift + y - drag.y);
+    drag.y = y;
+    drag.time = e.timeStamp;
+    if (!sideways.matches) Object.assign(inspector.style, { transition: 'none', transform: `translateY(${drag.shift}px)` });
   }, { passive: true });
+  const release = (e) => {
+    if (!drag) return;
+    const { shift, speed, time } = drag;
+    drag = null;
+    Object.assign(inspector.style, { transition: '', transform: '' });
+    if (e.type === 'touchcancel') return;
+    const flick = shift > 20 && speed > 0.4 && e.timeStamp - time < 80;
+    if (flick || shift > (sideways.matches ? 50 : inspector.offsetHeight / 2)) closeEditor();
+  };
+  inspector.addEventListener('touchend', release);
+  inspector.addEventListener('touchcancel', release);
 
   // Long-press a photo to start selecting several.
   let press = null;
@@ -1637,7 +1654,7 @@ function openProjectMenu(anchor, id) {
 /* ============================================================ Menus, modals & overlays */
 function closeMenu() {
   if (openMenuEl) {
-    openMenuEl.remove();
+    leave(openMenuEl);
     openMenuEl = null;
     document.removeEventListener('pointerdown', onDocPointerMenu, true);
   }
@@ -1672,14 +1689,7 @@ function openMenu(anchor, items) {
     menu.appendChild(btn);
   }
   document.body.appendChild(menu);
-  const r = anchor.getBoundingClientRect();
-  const mw = menu.offsetWidth;
-  const mh = menu.offsetHeight;
-  let left = Math.min(window.innerWidth - mw - 8, Math.max(8, r.right - mw));
-  let top = r.bottom + 6;
-  if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 6);
-  menu.style.left = `${left}px`;
-  menu.style.top = `${top}px`;
+  placeMenu(menu, anchor);
   openMenuEl = menu;
   setTimeout(() => document.addEventListener('pointerdown', onDocPointerMenu, true), 0);
 }
@@ -1693,7 +1703,7 @@ function openOverlay(html, { dismissible = true, onClose = null } = {}) {
   backdrop.addEventListener('pointerdown', (e) => {
     if (e.target === backdrop && activeOverlay?.dismissible) closeOverlay();
   });
-  modalRoot.appendChild(backdrop);
+  showBackdrop(modalRoot, backdrop);
   activeOverlay = { el: backdrop, dismissible, onClose };
   renderSelectionBar();
   return backdrop;
@@ -1703,7 +1713,7 @@ function closeOverlay() {
   if (!activeOverlay) return;
   const { el, onClose } = activeOverlay;
   activeOverlay = null;
-  el.remove();
+  leave(el);
   try {
     onClose?.();
   } catch {
@@ -1828,35 +1838,31 @@ function renderFocusOverlay() {
     },
   );
   overlay.querySelector('#fkClose').onclick = () => closeOverlay();
-  overlay.querySelector('#fkPrev').onclick = () => {
-    const i = ids.indexOf(focusedItemId);
-    focusedItemId = ids[(i - 1 + ids.length) % ids.length];
-    renderFocusOverlay();
+  const step = (by) => () => {
+    focusedItemId = ids[(ids.indexOf(focusedItemId) + by + ids.length) % ids.length];
+    drawFocus(); // in the same dialog, so nothing but the photo changes
   };
-  overlay.querySelector('#fkNext').onclick = () => {
-    const i = ids.indexOf(focusedItemId);
-    focusedItemId = ids[(i + 1) % ids.length];
-    renderFocusOverlay();
-  };
+  overlay.querySelector('#fkPrev').onclick = step(-1);
+  overlay.querySelector('#fkNext').onclick = step(1);
   drawFocus();
 }
 
 async function drawFocus() {
   const token = ++focusRenderToken;
   const item = store.project?.items[focusedItemId];
-  if (!item) return;
+  const overlay = activeOverlay?.el;
+  if (!item || !overlay) return;
+  let shown;
   try {
-    const canvas = await renderItem(item, store.getBlob, { maxDim: 1000 });
-    if (token !== focusRenderToken) return;
-    const stage = document.getElementById('focusStage');
-    if (!stage) return;
-    stage.innerHTML = '';
-    stage.appendChild(canvas);
+    shown = await renderItem(item, store.getBlob, { maxDim: 1000 });
   } catch {
-    if (token !== focusRenderToken) return;
-    const stage = document.getElementById('focusStage');
-    if (stage) stage.innerHTML = '<span class="hint">This photo could not be shown.</span>';
+    shown = document.createElement('span');
+    shown.className = 'hint';
+    shown.textContent = 'This photo could not be shown.';
   }
+  if (token !== focusRenderToken) return;
+  overlay.querySelector('#focusStage').replaceChildren(shown);
+  overlay.querySelector('#fkName').textContent = item.name;
 }
 
 /* ------------------------------------------------ Export modal */
@@ -1871,7 +1877,7 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
   const selN = store.selection.size;
   const sec = sectionId ? proj.sections.find((s) => s.id === sectionId) : null;
   const fmtOpts = [
-    ['auto', 'Auto (PNG if transparent, else JPG)'],
+    ['auto', 'Auto (PNG or JPG)'],
     ['png', 'PNG (keeps transparency)'],
     ['jpg', 'JPG (transparent areas turn white)'],
     ['webp', 'WebP'],
@@ -1969,7 +1975,7 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
   window.addEventListener('keydown', escHandler, true);
 
   const setProgress = (pct, step) => {
-    q('exFill').style.width = `${clamp(pct, 0, 100).toFixed(1)}%`;
+    q('exFill').style.scale = `${clamp(pct, 0, 100).toFixed(1)}% 1`;
     q('exPct').textContent = `${Math.round(clamp(pct, 0, 100))}%`;
     q('exStep').textContent = step;
   };
@@ -2676,8 +2682,8 @@ init().catch((e) => {
   console.error('Failed to start app', e);
   document.body.insertAdjacentHTML(
     'beforeend',
-    `<div style="position:fixed;inset:0;display:grid;place-items:center;background:#fff;z-index:999;padding:24px;text-align:center">
-      <div><h2 style="margin:0 0 8px">Could not start the app</h2><p style="color:#5e5e5e;max-width:460px">${escapeHtml(e?.message || String(e))}</p></div>
+    `<div style="position:fixed;inset:0;display:grid;place-items:center;background:var(--surface);z-index:999;padding:24px;text-align:center">
+      <div><h2 style="margin:0 0 8px">Could not start the app</h2><p style="color:var(--muted);max-width:460px">${escapeHtml(e?.message || String(e))}</p></div>
     </div>`,
   );
 });

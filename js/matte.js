@@ -5,6 +5,7 @@
  */
 import { MODELS, RUNTIME } from './matte-models.js';
 import { isNative } from './platform.js';
+import { leave } from './util.js';
 
 const CHOICE = 're-photoroom.cutoutModel';
 const RUNNING = 're-photoroom.cutoutRunning';
@@ -69,7 +70,7 @@ function ask() {
       el.close();
     });
     el.addEventListener('close', () => {
-      el.remove();
+      leave(el);
       asking = null;
       done(picked);
     });
@@ -97,7 +98,7 @@ function showProgress(pct) {
     document.body.append(pill);
   }
   pill.firstChild.textContent = pct < 100 ? `Preparing the cut-out model: ${pct}%` : 'Starting the cut-out model';
-  pill.querySelector('.progress-fill').style.width = `${pct}%`;
+  pill.querySelector('.progress-fill').style.scale = `${pct}% 1`;
 }
 
 /* ------------------------------------------------------------------ worker */
