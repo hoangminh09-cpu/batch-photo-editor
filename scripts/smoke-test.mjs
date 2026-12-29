@@ -193,7 +193,7 @@ const scenarios = {
     await run('zip');
     const calls = await page.evaluate(() => window.calls);
     check(calls[0][1].length === 12 && new Set(calls[0][1]).size === 12, 'expected 12 distinct image files');
-    check(calls[1][2].join() === '137,80,78,71', 'images should be real PNG files');
+    check(calls[1][2].slice(0, 3).join() === '255,216,255', 'images on white should be real JPG files');
     check(calls[3][1].length === 1 && calls[3][2].join() === '80,75,3,4', 'expected one real ZIP file');
     // Back button: workspace -> projects -> home -> leave the app
     check((await page.evaluate(() => window.back())) !== false, 'back should be handled in the workspace');
@@ -459,6 +459,9 @@ const scenarios = {
       };
       const { subjectBoxSize } = await import('./js/imageproc.js');
       store.setPlacement?.({ type: 'original' });
+      store.setOutputSize({ type: 'original' });
+      store.setShadow({ type: 'none' });
+      store.applyBackground({ type: 'color', color: [0, 0, 0, 0], presetId: 'transparent' });
       const jpg = await run('jpg');
       const png = await run('png');
       store.setOutputSize({ type: 'subjectBox' });
@@ -596,7 +599,7 @@ const scenarios = {
       const cut = await blob(canvas(900, 1200, shapes));
       /** Colours of the backdrop, the black and the white part. */
       const draw = async (light, background, { maxDim, cutout = true } = {}) => {
-        const doc = { ...defaultDoc(), background };
+        const doc = { ...defaultDoc(), background, outputSize: { type: 'original' } };
         doc.placement.type = 'original';
         doc.placement.insetPct = 0;
         doc.adjust.light = light;
@@ -651,6 +654,39 @@ const scenarios = {
     return page;
   },
 
+  /** New photos start on a white square with a soft shadow, also in batches saved before that was the default. */
+  async newPhotoLook() {
+    const page = await open(phone);
+    const r = await page.evaluate(async (photos) => {
+      const { store } = window.__rePhotoroom;
+      const { makeDemoFiles } = await import(photos);
+      const add = async (background) => {
+        await store.createProject('Look');
+        if (background !== undefined) store.project.defaultBackground = background;
+        await store.addFiles((await makeDemoFiles(12)).slice(0, 1));
+        while (store.allItemsInOrder()[0].status !== 'ready') await new Promise((ok) => setTimeout(ok, 20));
+        return store.allItemsInOrder()[0].doc;
+      };
+      const old = await add({ type: 'color', color: [0, 0, 0, 0] });
+      const chosen = await add({ type: 'color', color: [0, 0, 0, 0], presetId: 'transparent' });
+      const black = await add({ type: 'color', color: [0, 0, 0, 1] });
+      const doc = await add();
+      store.selectAll();
+      const { files } = await store.exportItems({ format: 'png', pack: 'images' });
+      const b = await createImageBitmap(files[0].blob);
+      const x = new OffscreenCanvas(b.width, b.height).getContext('2d');
+      x.drawImage(b, 0, 0);
+      return { doc, old: old.background, chosen: chosen.background, black: black.background, size: [b.width, b.height], corner: [...x.getImageData(3, 3, 1, 1).data] };
+    }, PHOTOS);
+    const { background, placement, outputSize, shadow } = r.doc;
+    check(background.presetId === 'white' && r.old.presetId === 'white', `new photos should be on white: ${JSON.stringify(r)}`);
+    check(r.chosen.presetId === 'transparent' && r.black.color.join() === '0,0,0,1', 'a chosen default background should be kept');
+    check(placement.type === 'center' && placement.insetPct === 4 && outputSize.type === 'custom', `layout: ${JSON.stringify(r.doc)}`);
+    check([shadow.type, shadow.intensity, shadow.blur, shadow.dx, shadow.dy].join() === 'soft,35,18,0,12', `shadow: ${JSON.stringify(shadow)}`);
+    check(r.size.join() === '1512,1512' && r.corner.join() === '255,255,255,255', `export: ${r.size} ${r.corner}`);
+    return page;
+  },
+
   /** Batch shares the photo editor's list of sizes. */
   async resize() {
     const page = await open(phone);
@@ -669,7 +705,7 @@ const scenarios = {
     await page.tap('.size-row');
     check(!(await page.locator('.modal').count()), 'choosing a size should close the list');
     const sizes = await page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().slice(0, 3).map(({ doc: { outputSize: o } }) => (o.type === 'custom' ? `${o.width}x${o.height}` : o.type)));
-    check(sizes.join() === '2000x2000,2000x2000,original', `sizes: ${sizes}`);
+    check(sizes.join() === '2000x2000,2000x2000,1512x1512', `sizes: ${sizes}`);
     check((await page.inputValue('#outW')) === '2000', 'the chosen size should show under Custom');
     await page.tap('[data-insp="size-list"]');
     check((await page.locator('.size-row.active').innerText()).startsWith('Amazon'), 'the current size should be marked');
@@ -699,7 +735,7 @@ const scenarios = {
     check(await page.isVisible('#installHint'), 'the install hint should show in Safari');
     await page.shot('11-iphone');
     await page.noOverflow('iphone home');
-    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `home: ${await page.evaluate(topEdge)}`);
+    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `home: ${await page.evaluate(topEdge)}`);
     await page.tap('#installHintHow');
     await page.tap('#howOk');
     await page.tap('#installHintClose');
@@ -712,13 +748,13 @@ const scenarios = {
     await page.waitForFunction(() => window.__rePhotoroom?.store.project);
     await page.shot('11-iphone-batch');
     await page.noOverflow('iphone');
-    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `empty batch: ${await page.evaluate(topEdge)}`);
+    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `empty batch: ${await page.evaluate(topEdge)}`);
     await importDemo(page);
     await page.locator('.tile').first().tap();
-    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `photo selected: ${await page.evaluate(topEdge)}`);
+    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `photo selected: ${await page.evaluate(topEdge)}`);
     await page.tap('[data-tabbar="edit"]');
     await page.waitForSelector('.stage-canvas canvas');
-    check((await page.evaluate(topEdge)) === 'rgb(255, 255, 255)', `editing: ${await page.evaluate(topEdge)}`);
+    check((await page.evaluate(topEdge)) === 'rgb(243, 253, 248)', `editing: ${await page.evaluate(topEdge)}`);
     await page.tap('[data-preset="pastelBlue"]');
     await page.tap('[data-tab="adjust"]');
     const pixel = () => page.evaluate(() => document.querySelector('.stage-canvas canvas').getContext('2d').getImageData(3, 3, 1, 1).data[0]);

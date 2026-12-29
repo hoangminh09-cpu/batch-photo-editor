@@ -31,13 +31,14 @@ export const BG_PRESETS = [
   { id: 'pastelPink', group: 'studio', label: 'Studio pastel pink', bg: { type: 'gradient', from: [255, 232, 241], to: [255, 192, 216] }, swatch: 'linear-gradient(#ffe8f1,#ffc0d8)' },
 ];
 
+/** The look every new batch photo starts with: centred on a white square, with a soft shadow. */
 export function defaultDoc() {
   return {
-    background: { type: 'color', color: [0, 0, 0, 0] },
+    background: { type: 'color', color: [255, 255, 255, 1], presetId: 'white' },
     placement: { type: 'center', insetPct: 4, mode: 'fit', rotation: 0, flipH: false },
-    outputSize: { type: 'original', width: 1080, height: 1080 },
+    outputSize: { type: 'custom', width: 1512, height: 1512 },
     adjust: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
-    shadow: { type: 'none', intensity: 35, blur: 18, dx: 0, dy: 12 },
+    shadow: { type: 'soft', intensity: 35, blur: 18, dx: 0, dy: 12 },
     layers: [],
   };
 }

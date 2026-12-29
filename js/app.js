@@ -2,6 +2,7 @@ import { BatchStore, CancelError } from './store.js';
 import {
   MAX_ITEMS,
   BG_PRESETS,
+  defaultDoc,
   defaultTextLayer,
   defaultShapeLayer,
   renderItem,
@@ -1407,7 +1408,7 @@ async function handleInspAction(action, btn) {
     }
     case 'reset-shadow':
       if (!needSel()) return;
-      store.setShadow({ type: 'none', intensity: 35, blur: 18, dx: 0, dy: 12 });
+      store.setShadow(defaultDoc().shadow);
       renderInspector();
       return;
     case 'add-text':

@@ -20,10 +20,10 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), and drag & drop of files or folders. Up to 250 images per project. |
 | **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. For close-ups where the model finds no subject, the background colours are learned from neighbouring photos in the section and removed where they reach the photo's edge; otherwise the whole photo is kept. **Redo cut-out** (select photos, then *More*) runs the model again on existing photos. |
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
-| **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
+| **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. New photos start on white; use any other background as the default for new imports. |
 | **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
-| **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation and flip. **Resize** keeps each photo's own size, crops to the product, or sets a size you type or pick from the list of 57. |
-| **Adjust & shadow** | *Improve lighting* brightens dark photos: each is measured on its own, and only the product changes. Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. |
+| **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation and flip. **Resize** keeps each photo's own size, crops to the product, or sets a size you type or pick from the list of 57. New photos start centred with 4% padding at 1512 × 1512. |
+| **Adjust & shadow** | *Improve lighting* brightens dark photos: each is measured on its own, and only the product changes. Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. New photos start with Soft. |
 | **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
 | **Apply to all** | Copy the look (background, placement, output size, shadow, adjustments, layers) from one image to every other image — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. |
 | **Selection** | Click, Ctrl/Cmd-click to toggle, Shift-click for range, Ctrl+A for all, a whole section from its menu, duplicate (Ctrl+D), delete, rename, quick look. On phones, tap **Select** or long-press a photo; the bottom bar then changes to Edit, Fix cut-out, Apply to all and More. |
@@ -106,7 +106,7 @@ or `npx serve .`, or VS Code's Live Server extension.
 **Batch:**
 
 1. On the home screen, press **Batch edit**. On first run an empty batch is created automatically.
-2. Add a few product photos. They are cut out automatically.
+2. Add a few product photos. They are cut out automatically and placed on a white square with a soft shadow.
 3. Click a tile, then in the right-hand panel:
    - **Background** → pick a swatch or a custom colour.
    - **Layers** → *Text*, edit the wording / colour / position.

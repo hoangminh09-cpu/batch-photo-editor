@@ -1,29 +1,29 @@
 /* Full-screen photo tools, used by Studio and by Batch's "Fix cut-out". */
 /* -------------------------------------------------- full-screen tools */
-.tool { position: fixed; inset: 0; z-index: 80; background: #1c1c1c; color: #fff; display: flex; flex-direction: column; }
+.tool { position: fixed; inset: 0; z-index: 80; background: #18102a; color: #fff; display: flex; flex-direction: column; }
 /* Sticky and solid for the same reason as .topbar: it keeps iOS from blurring the top. */
-.tool-head { position: sticky; top: 0; background: #1c1c1c; display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left)); }
+.tool-head { position: sticky; top: 0; background: #18102a; display: flex; align-items: center; gap: 8px; padding: calc(8px + var(--safe-top)) calc(12px + var(--safe-right)) 8px calc(12px + var(--safe-left)); }
 .tool-head h2 { flex: 1; text-align: center; font-size: var(--text-lg); margin: 0; }
 .tool-head .btn.ghost, .tool-head .icon-btn { color: #fff; }
-.tool-head .btn.ghost:hover, .tool-head .icon-btn:hover:not(:disabled) { background: #383838; color: #fff; }
-.tool-head .btn.primary, .tool-head .btn.primary:hover:not(:disabled) { background: #fff; color: var(--ink); border-color: #fff; }
+.tool-head .btn.ghost:hover, .tool-head .icon-btn:hover:not(:disabled) { background: var(--nav-hover); color: #fff; }
+.tool-head .btn.primary, .tool-head .btn.primary:hover:not(:disabled) { background: var(--mango); color: var(--ink); border-color: var(--mango); }
 .tool-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; display: grid; place-items: center; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .tool-stage canvas { background: repeating-conic-gradient(#c6c6c6 0 25%, #ececec 0 50%) 0 0 / 18px 18px; }
 .tool-cursor { position: absolute; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
-.tool-foot { background: #262626; padding: 12px calc(16px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(16px + var(--safe-left)); display: flex; flex-direction: column; gap: 10px; align-items: center; }
+.tool-foot { background: #271c40; padding: 12px calc(16px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(16px + var(--safe-left)); display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .tool-foot > * { width: 100%; max-width: 640px; }
-.tool-foot .seg { background: #3a3a3a; overflow-x: auto; scrollbar-width: none; }
-.tool-foot .seg button { color: #d6d6d6; flex: 1 0 auto; }
+.tool-foot .seg { background: #3e315f; overflow-x: auto; scrollbar-width: none; }
+.tool-foot .seg button { color: var(--on-nav); flex: 1 0 auto; }
 .tool-foot .seg button:hover { color: #fff; }
-.tool-foot .seg button.active { background: #fff; color: var(--ink); }
-.tool-foot .hint { color: #bdbdbd; margin: 0; }
-.tool-foot .btn { background: #3a3a3a; border-color: #555; color: #fff; }
-.tool-foot .btn:hover:not(:disabled) { background: #4a4a4a; border-color: #777; }
+.tool-foot .seg button.active { background: var(--mango); color: var(--ink); }
+.tool-foot .hint { color: var(--on-nav); margin: 0; }
+.tool-foot .btn { background: #3e315f; border-color: #8377ab; color: #fff; }
+.tool-foot .btn:hover:not(:disabled) { background: var(--nav-hover); border-color: var(--on-nav); }
 .tool-row { display: flex; gap: 16px; align-items: center; }
-.tool-slider { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: 550; color: #d6d6d6; }
-.tool input[type='range']::-webkit-slider-runnable-track { background: #6a6a6a; }
+.tool-slider { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: 550; color: var(--on-nav); }
+.tool input[type='range']::-webkit-slider-runnable-track { background: #8377ab; }
 .tool input[type='range']::-webkit-slider-thumb { background: #fff; border-color: #fff; }
-.tool input[type='range']::-moz-range-track { background: #6a6a6a; }
+.tool input[type='range']::-moz-range-track { background: #8377ab; }
 .tool input[type='range']::-moz-range-thumb { background: #fff; border-color: #fff; }
 
 .busy { position: fixed; inset: 0; z-index: 110; background: rgba(0, 0, 0, 0.35); display: grid; place-items: center; }

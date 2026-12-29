@@ -337,7 +337,7 @@ export class BatchStore extends EventTarget {
       thumbnail: null,
       sections: [{ id: uid('sec'), name: 'Section 1', itemIds: [] }],
       items: {},
-      defaultBackground: { type: 'color', color: [0, 0, 0, 0] },
+      defaultBackground: null, // set by "Use for new photos"
     };
     this.selection.clear();
     this.anchorId = null;
@@ -612,7 +612,9 @@ export class BatchStore extends EventTarget {
         cutoutOk: false,
         error: null,
       };
-      item.doc.background = deepClone(project.defaultBackground || { type: 'color', color: [0, 0, 0, 0] });
+      // Older batches were saved with see-through as their default; one the user chose has a presetId.
+      const bg = project.defaultBackground;
+      if (bg && (bg.presetId || bg.color?.[3] !== 0)) item.doc.background = deepClone(bg);
       project.items[item.id] = item;
       section.itemIds.push(item.id);
       created.push(item);
