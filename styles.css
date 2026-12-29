@@ -631,6 +631,9 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .toast.danger { --dot: #ff7a6e; }
 .toast.leaving { opacity: 0; transition: opacity 0.2s; }
 
+.check { display: inline-flex; align-items: center; gap: 8px; font-size: var(--text-md); font-weight: 500; padding: 5px 0; cursor: pointer; }
+.check input { width: 18px; height: 18px; accent-color: var(--ink); margin: 0; }
+
 /* ------------------------------------------------------------- Touch */
 .only-touch { display: none; }
 .is-touch .only-touch { display: inline; }
@@ -642,6 +645,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .is-touch .icon-btn.sm { width: 44px; height: 44px; }
 .is-touch .btn, .is-touch .btn.sm { height: 44px; }
 .is-touch .btn.chip { height: 40px; }
+.is-touch .check { min-height: 44px; }
 .is-touch .btn.chip { padding: 0 14px; font-size: var(--text-md); }
 .is-touch .mode-switch > *, .is-touch .seg button { height: 40px; }
 .is-touch .menu { min-width: 230px; }

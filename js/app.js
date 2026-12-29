@@ -6,6 +6,8 @@ import {
   defaultShapeLayer,
   renderItem,
   subjectBoxSize,
+  croppedSideNames,
+  ignoresCropped,
 } from './imageproc.js';
 import { generateScenes, rememberBackground, loadRecentBackgrounds, dataUrlToBlob } from './ai.js';
 import {
@@ -769,6 +771,9 @@ function layoutTabHtml(item, doc) {
   const isCenter = pl.type !== 'original';
   const dims = item.sourceDims || { width: 1080, height: 1080 };
   const inset = pl.insetPct ?? 4;
+  const ignore = ignoresCropped(pl);
+  const cropped = croppedSideNames(item);
+  const croppedHint = `Cut off at the ${cropped.join(', ').replace(/, (\w+)$/, ' and $1')}, so there is no padding there.`;
   const rot = pl.rotation || 0;
   const customW = os.type === 'custom' ? os.width : dims.width;
   const customH = os.type === 'custom' ? os.height : dims.height;
@@ -787,10 +792,12 @@ function layoutTabHtml(item, doc) {
         <div class="field-label"><span>Padding</span><span class="val" id="plInsetVal">${inset}%</span></div>
         <input type="range" id="plInset" min="0" max="30" step="0.5" value="${inset}" ${isCenter ? '' : 'disabled'}>
       </div>
-      <div class="seg" style="margin-bottom:10px">
+      ${isCenter ? `<label class="check"><input type="checkbox" data-insp="ignore-cropped" ${ignore ? 'checked' : ''}><span>Ignore padding on cropped sides</span></label>
+      ${ignore && cropped.length ? `<p class="hint" id="croppedHint" style="margin:0 0 10px">${croppedHint}</p>` : ''}` : ''}
+      ${isCenter && ignore ? '' : `<div class="seg" style="margin:4px 0 10px">
         <button data-insp="placement-fit" class="${pl.mode !== 'fill' ? 'active' : ''}">Fit</button>
         <button data-insp="placement-fill" class="${pl.mode === 'fill' ? 'active' : ''}">Fill</button>
-      </div>
+      </div>`}
       <div class="slider-row">
         <div class="field-label"><span>Rotation</span><span class="val" id="plRotVal">${rot}°</span></div>
         <input type="range" id="plRot" min="-180" max="180" step="1" value="${rot}">
@@ -1319,6 +1326,11 @@ async function handleInspAction(action, btn) {
     case 'placement-original':
       if (!needSel()) return;
       store.setPlacement({ type: 'original' });
+      renderInspector();
+      return;
+    case 'ignore-cropped':
+      if (!needSel()) return;
+      store.setPlacement(btn.checked ? { ignoreCropped: true, mode: 'fit' } : { ignoreCropped: false });
       renderInspector();
       return;
     case 'placement-fit':

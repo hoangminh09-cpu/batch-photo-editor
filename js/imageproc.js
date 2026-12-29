@@ -307,6 +307,39 @@ export function pickedAlpha(img, { alpha, side }, { x, y }, rest) {
   return refineMask(img, { alpha: a, side });
 }
 
+/**
+ * The box around the subject, or null if nothing is left. Specks far smaller than the
+ * biggest piece do not count, so a crumb of floor cannot push the product off centre.
+ * Pieces are found on a coarse grid, which is quick; the box itself is exact.
+ */
+function subjectBox(alpha, W, H) {
+  const S = 8;
+  const gw = Math.ceil(W / S);
+  const gh = Math.ceil(H / S);
+  const solid = new Uint8Array(gw * gh); // solid pixels per cell, at most 64
+  const cell = (x, y) => Math.floor(y / S) * gw + Math.floor(x / S);
+  for (let y = 0, p = 0; y < H; y++) for (let x = 0; x < W; x++, p++) if (alpha[p] > 127) solid[cell(x, y)]++;
+  const area = (patch) => patch.reduce((sum, c) => sum + solid[c], 0);
+  const pieces = [];
+  eachPatch((c) => solid[c] > 0, gw, gh, (patch) => {
+    pieces.push({ cells: patch.slice(), area: area(patch) });
+    return 0;
+  });
+  const most = Math.max(0, ...pieces.map((p) => p.area));
+  for (const p of pieces) if (p.area < most * 0.003) for (const c of p.cells) solid[c] = 0;
+  let [x0, y0, x1, y1] = [W, H, -1, -1];
+  for (let y = 0, p = 0; y < H; y++) {
+    for (let x = 0; x < W; x++, p++) {
+      if (alpha[p] < 128 || !solid[cell(x, y)]) continue;
+      if (x < x0) x0 = x;
+      if (x > x1) x1 = x;
+      if (y < y0) y0 = y;
+      y1 = y;
+    }
+  }
+  return x1 < 0 ? null : { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+}
+
 /** Decodes the photo, applies the alpha that find() returns, and measures the result. */
 async function cutOut(sourceBlob, maxSide, find) {
   const bmp = await acquireImage(sourceBlob);
@@ -324,19 +357,11 @@ async function cutOut(sourceBlob, maxSide, find) {
     const { alpha, method } = await find(img, canvas);
     const ok = !!alpha;
     let kept = 0;
-    let [minX, minY, maxX, maxY] = [W, H, -1, -1];
     if (ok) {
       const d = img.data;
-      for (let y = 0, p = 0; y < H; y++) {
-        for (let x = 0; x < W; x++, p++) {
-          d[p * 4 + 3] = alpha[p];
-          if (alpha[p] < 128) continue;
-          kept++;
-          if (x < minX) minX = x;
-          if (x > maxX) maxX = x;
-          if (y < minY) minY = y;
-          if (y > maxY) maxY = y;
-        }
+      for (let p = 0; p < W * H; p++) {
+        d[p * 4 + 3] = alpha[p];
+        if (alpha[p] > 127) kept++;
       }
       ctx.putImageData(img, 0, 0);
     }
@@ -349,7 +374,7 @@ async function cutOut(sourceBlob, maxSide, find) {
       coverage: ok ? 1 - kept / (W * H) : 0,
       ok,
       method,
-      box: maxX >= 0 ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : { x: 0, y: 0, w: W, h: H },
+      box: (ok && subjectBox(alpha, W, H)) || { x: 0, y: 0, w: W, h: H },
     };
   } finally {
     releaseCanvas(canvas);
@@ -823,6 +848,45 @@ export function subjectBoxSize({ cutoutBox: b, sourceDims: d }) {
   return { width: Math.round(b.w * up * cap), height: Math.round(b.h * up * cap) };
 }
 
+/** Which sides of the photo cut the subject off. The box is in cut-out pixels, w x h is the whole cut-out. */
+export const croppedSides = (box, w, h) => ({
+  left: box.x <= w * 0.005,
+  right: box.x + box.w >= w * 0.995,
+  top: box.y <= h * 0.005,
+  bottom: box.y + box.h >= h * 0.995,
+});
+
+/** The names of the sides where the photo cuts this item's subject off. */
+export function croppedSideNames({ cutoutBox: box, sourceDims: d }) {
+  if (!box || !d) return [];
+  const s = Math.min(1, CUTOUT_SIDE / Math.max(d.width, d.height));
+  const cut = croppedSides(box, d.width * s, d.height * s);
+  return ['left', 'right', 'top', 'bottom'].filter((side) => cut[side]);
+}
+
+/** Whether cropped sides go without padding. Fill never does, and it is off in photos saved with Fill. */
+export const ignoresCropped = (placement) => placement?.mode !== 'fill' && placement?.ignoreCropped !== false;
+
+/**
+ * "Center": puts the box around the subject, not the photo, in the middle of the space
+ * inside the padding. A side where the photo cuts the subject off gets no padding, and
+ * if only one of two opposite sides is cut off, the subject sits flush against it.
+ * Returns the scale, where the whole cut-out goes (x, y) and the subject's centre (cx, cy).
+ */
+export function placeSubject(box, cutW, cutH, outW, outH, placement) {
+  const b = box || { x: 0, y: 0, w: cutW, h: cutH };
+  const inset = clamp(placement?.insetPct ?? 4, 0, 45) / 100;
+  const cut = ignoresCropped(placement) ? croppedSides(b, cutW, cutH) : {};
+  const room = (from, to) => 1 - (from ? 0 : inset) - (to ? 0 : inset);
+  const sx = (outW * room(cut.left, cut.right)) / b.w;
+  const sy = (outH * room(cut.top, cut.bottom)) / b.h;
+  const s = placement?.mode === 'fill' ? Math.max(sx, sy) : Math.min(sx, sy);
+  const start = (from, to, free) => (!!from === !!to ? free / 2 : from ? 0 : free);
+  const x = start(cut.left, cut.right, outW - b.w * s);
+  const y = start(cut.top, cut.bottom, outH - b.h * s);
+  return { s, x: x - b.x * s, y: y - b.y * s, cx: x + (b.w * s) / 2, cy: y + (b.h * s) / 2 };
+}
+
 /**
  * Renders an item to a canvas using its doc.
  * opts: { maxDim, upscale }
@@ -943,22 +1007,22 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
       const cwCut = cutBmp.width;
       const chCut = cutBmp.height;
 
-      // Rotation / flip about the subject's centre
       const rot = placement.rotation || 0;
       const flipH = !!placement.flipH;
       const box = os.type === 'subjectBox' && item.cutoutBox;
       // Size of the whole photo frame on the canvas
       let dw = outW;
       let dh = outH;
+      let at = { x: 0, y: 0, cx: outW / 2, cy: outH / 2 };
       if (box) {
         dw = (outW * cwCut) / box.w;
       } else if (placement.type !== 'original' || outW !== srcW || outH !== srcH) {
-        const inset = placement.type === 'original' ? 0 : clamp(placement.insetPct ?? 4, 0, 45) / 100;
-        const availW = outW * (1 - 2 * inset);
-        const availH = outH * (1 - 2 * inset);
-        const s = placement.mode === 'fill' ? Math.max(availW / cwCut, availH / chCut) : Math.min(availW / cwCut, availH / chCut);
-        dw = cwCut * s;
-        dh = chCut * s;
+        // "Original" keeps the photo's own framing, so there the whole photo is placed.
+        at = placement.type === 'original'
+          ? placeSubject(null, cwCut, chCut, outW, outH, { mode: placement.mode, insetPct: 0 })
+          : placeSubject(item.cutoutBox, cwCut, chCut, outW, outH, placement);
+        dw = cwCut * at.s;
+        dh = chCut * at.s;
       }
       // Exports that need more pixels than the cut-out has take them from the photo.
       const sharp = !maxDim && fullSizeCutout(srcBmp, cutBmp, dw * devScale);
@@ -967,13 +1031,18 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
         if (box) {
           const k = sharp ? sharp.width / cwCut : 1;
           ctx.drawImage(subject, box.x * k, box.y * k, box.w * k, box.h * k, 0, 0, outW, outH);
-        } else ctx.drawImage(subject, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+        } else ctx.drawImage(subject, at.x, at.y, dw, dh);
       };
-      if (rot || flipH) {
-        ctx.translate(outW / 2, outH / 2);
+      if (rot) {
+        // About the subject's centre, which a flip moves to the other side.
+        const cx = flipH ? outW - at.cx : at.cx;
+        ctx.translate(cx, at.cy);
         ctx.rotate((rot * Math.PI) / 180);
-        if (flipH) ctx.scale(-1, 1);
-        ctx.translate(-outW / 2, -outH / 2);
+        ctx.translate(-cx, -at.cy);
+      }
+      if (flipH) {
+        ctx.translate(outW, 0);
+        ctx.scale(-1, 1);
       }
       drawFn();
       if (sharp) releaseCanvas(sharp);

@@ -5,6 +5,7 @@ import { db as batchDb } from '../db.js';
 import { blobToCanvas, preload, storeImage } from './render.js';
 import { newDoc, photoLayer, shapeLayer, textLayer, SIZES } from './model.js';
 import { copyCanvas } from './fx.js';
+import { placeSubject } from '../imageproc.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
 import { bindPanels, connectDialog, loadBrand, loadTemplates, makeScenes, renderPanel, setTab, syncPanel, ui } from './panels.js';
@@ -234,8 +235,7 @@ async function openFromBatch(projectId, itemId) {
   const original = bg.type === 'original';
   const share = original || d.placement?.type === 'original' ? 1 : 1 - (d.placement?.insetPct ?? 4) / 50;
   const l = photoLayer(doc, await E.storePhoto(src), src.width, src.height, item.name, share);
-  l.rot = d.placement?.rotation || 0;
-  l.flipH = !!d.placement?.flipH;
+  const turn = { rot: d.placement?.rotation || 0, flipH: !!d.placement?.flipH };
   const { blur, ...adjust } = d.adjust || {};
   Object.assign(l.fx.adjust, adjust);
   if (d.shadow?.type && d.shadow.type !== 'none') Object.assign(l.fx.shadow, { type: 'soft', intensity: d.shadow.intensity, hardness: d.shadow.type === 'hard' ? 85 : 15 });
@@ -244,8 +244,18 @@ async function openFromBatch(projectId, itemId) {
     const cut = await blobToCanvas(await batchDb.getBlob(item.cutoutBlobId));
     l.maskId = await storeImage(copyCanvas(cut, src.width, src.height));
     await preload(doc);
-    E.trimToSubject(l);
-  }
+    if (d.placement?.type === 'original') {
+      Object.assign(l, turn);
+      E.trimToSubject(l);
+    } else {
+      // Same place as in Batch, which centres the product and turns it about its own centre.
+      const at = placeSubject(item.cutoutBox, cut.width, cut.height, doc.w, doc.h, d.placement);
+      Object.assign(l, { w: cut.width * at.s, h: cut.height * at.s });
+      Object.assign(l, { x: at.x + l.w / 2, y: at.y + l.h / 2 });
+      E.trimToSubject(l);
+      Object.assign(l, turn, { x: turn.flipH ? doc.w - l.x : l.x });
+    }
+  } else Object.assign(l, turn);
   for (const o of d.layers || []) {
     const at = { x: o.x * doc.w, y: o.y * doc.h, rot: o.rot || 0, opacity: (o.opacity ?? 1) * 100 };
     if (o.type === 'text') {

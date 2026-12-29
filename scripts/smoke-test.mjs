@@ -469,6 +469,100 @@ const scenarios = {
     return page;
   },
 
+  /** Center places the product, not the photo, and treats sides where it is cut off like Photoroom does. */
+  async center() {
+    const page = await open(phone);
+    const r = await page.evaluate(async () => {
+      const { renderItem, cutoutFromMask, defaultDoc, croppedSideNames } = await import('./js/imageproc.js');
+      const toBlob = (c) => new Promise((ok) => c.toBlob(ok));
+      const draw = (w, h, rects) => {
+        const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const x = c.getContext('2d');
+        for (const [colour, ...rect] of rects) {
+          x.fillStyle = colour;
+          x.fillRect(...rect);
+        }
+        return c;
+      };
+      const [W, H] = [900, 1200];
+      /** Gaps around the product on a 1000 x 1000 canvas, in percent: left, right, top, bottom. */
+      const gaps = async (rect, placement = {}, { specks = [], maxDim } = {}) => {
+        const photo = await toBlob(draw(W, H, [['#c96', 0, 0, W, H], ['#111', ...rect]]));
+        const cut = await cutoutFromMask(photo, draw(W, H, [['#000', ...rect], ...specks.map((s) => ['#000', ...s])]));
+        const doc = defaultDoc();
+        doc.placement = { ...doc.placement, ...placement };
+        doc.outputSize = { type: 'custom', width: 1000, height: 1000 };
+        const item = { sourceBlobId: 'photo', cutoutBlobId: 'cut', cutoutBox: cut.box, sourceDims: { width: W, height: H }, doc };
+        const c = await renderItem(item, (id) => (id === 'photo' ? photo : cut.blob), { maxDim });
+        const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+        let [x0, y0, x1, y1] = [c.width, c.height, -1, -1];
+        for (let y = 0; y < c.height; y++) for (let x = 0; x < c.width; x++) {
+          const p = (y * c.width + x) * 4;
+          if (d[p + 3] < 128 || d[p] > 80) continue;
+          [x0, y0, x1, y1] = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)];
+        }
+        const pc = (v, of) => Math.round((v / of) * 1000) / 10;
+        return { gaps: [pc(x0, c.width), pc(c.width - 1 - x1, c.width), pc(y0, c.height), pc(c.height - 1 - y1, c.height)], sides: croppedSideNames(item).join() };
+      };
+      const jersey = [0, 200, 900, 1000]; // cut off left, right and at the bottom, like a close-up of a shirt
+      const whole = [100, 500, 400, 600]; // low and to the left, not cut off
+      return {
+        whole: await gaps(whole),
+        jersey: await gaps(jersey),
+        preview: await gaps(jersey, {}, { maxDim: 400 }),
+        off: await gaps(jersey, { ignoreCropped: false }),
+        fill: await gaps(jersey, { mode: 'fill' }),
+        original: await gaps(jersey, { type: 'original' }),
+        left: await gaps([0, 300, 500, 500]),
+        leftFlipped: await gaps([0, 300, 500, 500], { flipH: true }),
+        corner: await gaps([0, 0, 500, 500]),
+        opposite: await gaps([0, 300, 900, 400]),
+        turned: await gaps(whole, { rotation: 90 }),
+        speck: await gaps(whole, {}, { specks: [[850, 10, 12, 12]] }),
+        pair: await gaps([100, 500, 200, 600], {}, { specks: [[600, 500, 60, 60]] }),
+      };
+    });
+    const like = (name, want, sides) => {
+      const { gaps, sides: got } = r[name];
+      check(gaps.every((g, i) => Math.abs(g - want[i]) <= 0.7), `${name}: gaps are ${gaps}, expected ${want}`);
+      if (sides !== undefined) check(got === sides, `${name}: cut off at "${got}", expected "${sides}"`);
+    };
+    like('whole', [19.3, 19.3, 4, 4], '');
+    like('jersey', [6.8, 6.8, 4, 0], 'left,right,bottom');
+    like('preview', [6.8, 6.8, 4, 0]);
+    like('off', [8.6, 8.6, 4, 4]);
+    like('fill', [4, 4, 0, 0]);
+    like('original', [12.5, 12.5, 16.7, 0]);
+    like('left', [0, 8, 4, 4], 'left');
+    like('leftFlipped', [8, 0, 4, 4]);
+    like('corner', [0, 4, 0, 4], 'left,top');
+    like('opposite', [0, 0, 27.8, 27.8], 'left,right');
+    like('turned', [4, 4, 19.3, 19.3]);
+    like('speck', [19.3, 19.3, 4, 4], '');
+    check(r.pair.gaps[1] > 15, `a small second piece should count: ${r.pair.gaps}`);
+
+    // The switch: Fit / Fill only without it, and turning it back on ends Fill.
+    await importDemo(page);
+    await page.locator('.tile').first().tap();
+    await page.tap('[data-tabbar="edit"]');
+    await page.tap('[data-tab="layout"]');
+    const placement = () => page.evaluate(() => window.__rePhotoroom.store.firstSelected.doc.placement);
+    const box = page.locator('[data-insp="ignore-cropped"]');
+    check(await box.isChecked() && !(await page.isVisible('[data-insp="placement-fill"]')), 'the switch should be on, without Fit / Fill');
+    await page.shot('13-center');
+    await page.locator('.check:has([data-insp="ignore-cropped"])').tap();
+    check((await placement()).ignoreCropped === false && !(await box.isChecked()), 'the switch should turn off');
+    await page.tap('[data-insp="placement-fill"]');
+    await page.shot('14-center-off');
+    await page.locator('.check:has([data-insp="ignore-cropped"])').tap();
+    const p = await placement();
+    check(p.ignoreCropped === true && p.mode === 'fit', `turning the switch on should end Fill: ${JSON.stringify(p)}`);
+    await page.tap('[data-insp="placement-original"]');
+    check((await box.count()) === 0 && (await page.isVisible('[data-insp="placement-fill"]')), 'Original has no padding to ignore');
+    await page.noOverflow('layout tab');
+    return page;
+  },
+
   /** The uploadable site in WebKit, the engine behind every iPhone browser. */
   async iphone() {
     if (!existsSync(webkit.executablePath())) return console.log('  iphone skipped: WebKit is not installed');

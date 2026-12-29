@@ -22,7 +22,7 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
 | **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
 | **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
-| **Layout** | Center / original placement, inset padding, fit / fill, rotation, flip, and output size (per-photo original, subject bounding box, or fixed custom W×H). |
+| **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation, flip, and output size (per-photo original, subject bounding box, or fixed custom W×H). |
 | **Adjust & shadow** | Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. |
 | **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
 | **Apply to all** | Copy the look (background, placement, output size, shadow, adjustments, layers) from one image to every other image — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. |
@@ -279,7 +279,7 @@ item = {
   sourceBlobId, cutoutBlobId, sourceDims, cutoutBox, cutoutOk,
   doc: {
     background: { type: 'transparent' | 'color' | 'gradient' | 'image' | 'original', ... },
-    placement:  { type: 'center' | 'original', insetPct, mode: 'fit' | 'fill', rotation, flipH },
+    placement:  { type: 'center' | 'original', insetPct, ignoreCropped, mode: 'fit' | 'fill', rotation, flipH },
     outputSize: { type: 'original' | 'subjectBox' | 'custom', width?, height? },
     adjust:     { brightness, contrast, saturation, blur },
     shadow:     { type, intensity, blur, dx, dy },

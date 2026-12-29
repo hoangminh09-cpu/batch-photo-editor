@@ -885,11 +885,29 @@ const scenarios = {
     await page.click('[data-insp="add-text"]');
     await page.fill('#lyText', 'From batch');
     await page.locator('#lyText').blur();
+    // Turned, flipped and pushed off centre by a crop: it must land in the same place.
+    const want = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      store.setPlacement({ rotation: 20, flipH: true, insetPct: 10 });
+      const item = store.firstSelected;
+      item.cutoutBox = { ...item.cutoutBox, x: 0, w: item.cutoutBox.x + item.cutoutBox.w }; // as if cut off on the left
+      const { placeSubject } = await import('./js/imageproc.js');
+      const { width: w, height: h } = item.sourceDims;
+      const s = Math.min(1, 1400 / Math.max(w, h));
+      const at = placeSubject(item.cutoutBox, w * s, h * s, w, h, item.doc.placement);
+      return { s: at.s * s, frame: { x: at.x, y: at.y }, w };
+    });
+    await page.waitForTimeout(1500);
     await page.locator('.tile-menu-btn').first().click();
     await page.click('.menu-item:has-text("Studio")');
     await page.waitForSelector('body[data-ready][data-view="editor"]');
     const d = await page.doc();
     check(d.bg.type === 'gradient' && d.layers[0].maskId && d.layers[1].text === 'From batch', 'the batch photo was not carried over');
+    const l = d.layers[0];
+    const scale = l.w / l.crop.w / l.iw;
+    const x = want.w - (want.frame.x + (l.crop.x + l.crop.w / 2) * l.iw * scale);
+    const y = want.frame.y + (l.crop.y + l.crop.h / 2) * l.ih * scale;
+    check(Math.abs(scale - want.s) < 0.01 && Math.abs(l.x - x) < 3 && Math.abs(l.y - y) < 3 && l.rot === 20 && l.flipH, `the photo moved on its way to Studio: ${JSON.stringify([scale, l.x, l.y, x, y, want])}`);
     await page.shot('from-batch');
     return page;
   },
