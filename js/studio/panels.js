@@ -2,6 +2,7 @@
 import { computeCutout } from '../imageproc.js';
 import { clamp, deepClone, uid } from '../util.js';
 import { dataUrlToBlob, generateScenes, loadRecentBackgrounds, rememberBackground } from '../ai.js';
+import { handoff } from '../handoff.js';
 import { isTouch, saveFiles } from '../platform.js';
 import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, SCENE_PROMPTS, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
 import { sizeList } from '../sizes.js';
@@ -184,7 +185,7 @@ async function setBackgroundBlob(blob) {
 export async function makeScenes(prompt) {
   ui.prompt = prompt || 'studio white';
   ui.bg = 'scenes';
-  await busy('Creating backgrounds…', async () => {
+  await E.editing('Creating backgrounds…', async () => {
     if (getService()) {
       const blobs = await generateImages(`Empty background scene for a product photo, no products, no text, no people: ${withVoice(ui.prompt)}. Leave clear space in the middle.`, ed.doc.w, ed.doc.h, 4);
       ui.scenes = await Promise.all(blobs.map(async (blob, i) => {
@@ -310,7 +311,7 @@ function aiPanel() {
     <button class="btn primary block" data-act="aigenerate">${icon('sparkles', 15)} Generate</button>
     <button class="btn block" style="margin-top:8px" data-act="aiimage">Create a new image from the text</button>
     <p class="hint">Sends ${t.id === 'edit' ? 'the whole design' : 'the main photo'} and your text to ${esc(new URL(s.url).host)}. AI can change product details, so check the result.</p>
-    ${ui.aiResults.length ? `<div class="ai-candidates">${ui.aiResults.map((r, i) => `<button class="ai-candidate" data-airesult="${i}"><img src="${r.url}" alt="Result ${i + 1}"><span>Add to design</span></button>`).join('')}</div>` : ''}
+    ${waiting || ui.aiResults.length ? `<div class="ai-candidates">${waiting ? '<button class="ai-candidate" id="aiWait" disabled></button>' : ''}${ui.aiResults.map((r) => `<button class="ai-candidate" data-airesult="${r.id}">${resultInside(r)}</button>`).join('')}</div>` : ''}
     <button class="btn sm ghost" style="margin-top:12px" data-act="connect">Service settings</button>`;
 }
 
@@ -342,6 +343,9 @@ export function connectDialog() {
   };
 }
 
+let waiting = false; // for the AI service
+const resultInside = (r) => `<img src="${r.url}" alt="AI result"><span>Add to design</span>`;
+
 async function runAi(create) {
   const tool = AI_TOOLS.find((x) => x.id === ui.aiTool);
   const text = ui.aiPrompt.trim();
@@ -350,7 +354,16 @@ async function runAi(create) {
     return;
   }
   const { doc } = ed;
-  await busy('Waiting for the AI service…', async () => {
+  const label = 'Waiting for the AI service…';
+  let tile = null;
+  const over = () => {
+    waiting = true;
+    renderPanel();
+    tile = $('aiWait');
+    tile.scrollIntoView({ block: 'nearest' });
+    return handoff(tile, create ? null : $('view'), { label });
+  };
+  const done = await busy(label, async () => {
     let blobs;
     if (create) blobs = await generateImages(withVoice(text), doc.w, doc.h, 1);
     else {
@@ -366,9 +379,21 @@ async function runAi(create) {
       }
       blobs = await editImage(await canvasBlob(c), withVoice([tool.prompt, text].filter(Boolean).join(' ')), doc.w, doc.h);
     }
-    ui.aiResults = [...blobs.map((blob) => ({ blob, url: URL.createObjectURL(blob) })), ...ui.aiResults].slice(0, 8);
-  });
-  renderPanel();
+    const results = blobs.map((blob) => ({ id: uid('ai'), blob, url: URL.createObjectURL(blob) }));
+    if (!results.length) return false;
+    ui.aiResults = [...results, ...ui.aiResults].slice(0, 8);
+    if (results.length > 1) return false; // the whole list is drawn again
+    // The waiting tile becomes the result.
+    tile.insertAdjacentHTML('afterbegin', resultInside(results[0]));
+    await tile.querySelector('img').decode().catch(() => {});
+    tile.removeAttribute('id');
+    tile.dataset.airesult = results[0].id;
+    tile.disabled = false;
+    while (tile.parentElement.children.length > 8) tile.parentElement.lastElementChild.remove();
+    return true;
+  }, { over });
+  waiting = false;
+  if (!done) renderPanel();
 }
 
 /* ------------------------------------------------------------- animate */
@@ -714,7 +739,7 @@ async function onClick(e) {
     ui.aiTool = d.aitool;
     renderPanel();
   } else if (d.airesult) {
-    const { blob } = ui.aiResults[d.airesult];
+    const { blob } = ui.aiResults.find((r) => r.id === d.airesult);
     await E.insertPhotos([new File([blob], 'AI image.png', { type: blob.type })]);
     ACTIONS.fillcanvas(E.selected());
   } else if (d.motion) {

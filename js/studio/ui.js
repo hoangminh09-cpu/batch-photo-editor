@@ -122,16 +122,19 @@ export function pickFiles({ accept, multiple = false, camera = false } = {}) {
 
 /**
  * Blocks the page with a spinner while `work` runs. Errors become toasts; resolves
- * undefined then. With quiet, errors are left to the caller.
+ * undefined then. With quiet, errors are left to the caller. `over` starts a handoff: the
+ * work then shows on the photo, and the page is blocked without being covered.
  */
-export async function busy(label, work, { quiet = false } = {}) {
+export async function busy(label, work, { quiet = false, over } = {}) {
   const el = $('busy');
+  const hand = over?.();
+  el.classList.toggle('on-photo', !!hand);
   el.querySelector('span').textContent = label;
   el.classList.remove('hidden');
   // Let the spinner paint before heavy pixel work starts.
   await new Promise((r) => setTimeout(r, 30));
   try {
-    return await work((text) => (el.querySelector('span').textContent = text));
+    return await work((text) => (el.querySelector('span').textContent = text), hand);
   } catch (e) {
     if (quiet) throw e;
     console.warn(e);
@@ -139,5 +142,6 @@ export async function busy(label, work, { quiet = false } = {}) {
     return undefined;
   } finally {
     el.classList.add('hidden');
+    hand?.finish();
   }
 }

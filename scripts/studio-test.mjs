@@ -300,14 +300,16 @@ const scenarios = {
 
     // Retouch and cutout through the interface.
     await page.begin('retouch', 1);
-    await page.waitForSelector('#tool canvas');
-    const box = await page.locator('#tool canvas').boundingBox();
+    await page.waitForSelector('.tool-stage > canvas');
+    const box = await page.locator('.tool-stage > canvas').boundingBox();
+    await page.evaluate(() => new MutationObserver(() => { window.parts ||= !!document.querySelector('.tool-stage .handoff.part'); }).observe(document.querySelector('.tool-stage'), { childList: true }));
     await page.mouse.move(box.x + box.width * 0.12, box.y + box.height * 0.12);
     await page.mouse.down();
     await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.16, { steps: 4 });
     await page.mouse.up();
     await page.idle();
     check(await page.isEnabled('#tool [data-t="undo"]'), 'a retouch should be undoable');
+    check(await page.evaluate(() => window.parts), 'only the painted part should shimmer');
     await page.shot('retouch');
     await page.click('#tool [data-t="done"]');
     await page.waitForSelector('#tool', { state: 'hidden' });
@@ -317,9 +319,9 @@ const scenarios = {
     await page.click('[data-act="removebg"]');
     await page.idle();
     await page.click('[data-act="cutout"]');
-    await page.waitForSelector('#tool canvas');
+    await page.waitForSelector('.tool-stage > canvas');
     await page.click('#tool [data-mode="smartErase"]');
-    const cb = await page.locator('#tool canvas').boundingBox();
+    const cb = await page.locator('.tool-stage > canvas').boundingBox();
     await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.45);
     await page.waitForSelector('#tool [data-t="undo"]:enabled', { timeout: 60000 });
     await page.shot('cutout');
@@ -501,6 +503,82 @@ const scenarios = {
     return page;
   },
 
+  /** Edits show as a light over the faded photo, which then dissolves into the result. */
+  async shimmer() {
+    const page = await open();
+    const gone = () => page.waitForFunction(() => !document.querySelector('.handoff'));
+    await page.begin('open', 2);
+    const first = await page.evaluate(async () => {
+      const { E } = window.__studio;
+      const steps = [0, 0].map(() => { let go; const wait = new Promise((ok) => (go = ok)); return { go, wait }; });
+      window.steps = steps;
+      window.edited = E.editing('Step one…', () => steps[0].wait).then(() => E.editing('Step two…', () => steps[1].wait));
+      await new Promise((r) => setTimeout(r, 700));
+      window.overlay = document.querySelector('#frame > .handoff');
+      const at = document.querySelector('#btnExport').getBoundingClientRect();
+      return {
+        words: window.overlay?.innerText,
+        photo: getComputedStyle(window.overlay.querySelector('canvas')).opacity,
+        blocked: document.elementFromPoint(at.x + 5, at.y + 5).id,
+        cover: getComputedStyle(document.querySelector('#busy')).backgroundColor,
+      };
+    });
+    check(first.words === 'Step one…' && first.photo === '0.35', `the photo should fade under the words: ${JSON.stringify(first)}`);
+    check(first.blocked === 'busy' && first.cover === 'rgba(0, 0, 0, 0)', 'the page should be blocked, but not covered');
+    await page.shot('shimmer');
+    const second = await page.evaluate(async () => {
+      window.steps[0].go();
+      await new Promise((r) => setTimeout(r, 200));
+      const now = document.querySelectorAll('.handoff');
+      return now.length === 1 && now[0] === window.overlay && !now[0].classList.contains('leaving') && now[0].innerText;
+    });
+    check(second === 'Step two…', 'steps that follow each other should share one shimmer');
+    await page.evaluate(() => window.steps[1].go());
+    await gone();
+    check(await page.isHidden('#busy'), 'the page should respond again');
+
+    // Expand shows the new shape at once, and goes back to the old one if it fails.
+    const shape = await page.evaluate(async () => {
+      const { E } = window.__studio;
+      const size = () => { const { width, height } = document.querySelector('#frame').getBoundingClientRect(); return (width / height).toFixed(2); };
+      const { put } = IDBObjectStore.prototype;
+      IDBObjectStore.prototype.put = () => { throw new Error('No space'); };
+      const run = E.resizeTo(1600, 900, 'expand');
+      const during = size();
+      await new Promise((r) => setTimeout(r, 60));
+      const all = [during, size()];
+      await run;
+      IDBObjectStore.prototype.put = put;
+      return [...all, size()].join();
+    });
+    check(shape === '1.00,1.78,1.00', `the canvas shape before, during and after a failed Expand: ${shape}`);
+    await gone();
+
+    // Batch: the shimmer covers each tile until its new preview is there.
+    await page.goto(`${base}/batch.html`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    const tiles = await page.evaluate(async () => {
+      const { makeDemoFiles } = await import('/scripts/test-photos.js');
+      const { store } = window.__rePhotoroom;
+      const until = async (fn) => { while (!fn()) await new Promise((r) => setTimeout(r, 10)); };
+      await store.addFiles([...(await makeDemoFiles(3)), new File(['no picture'], 'broken.jpg', { type: 'image/jpeg' })]);
+      await until(() => document.querySelectorAll('.tile .handoff').length >= 3);
+      await until(() => document.querySelectorAll('.tile.has-preview').length === 3 && document.querySelector('.tile.failed'));
+      await until(() => !document.querySelector('.handoff'));
+      const [id] = Object.keys(store.project.items);
+      store.redoCutouts([id]);
+      await until(() => document.querySelector('.handoff'));
+      const again = !!document.querySelector('.handoff canvas');
+      store.undo();
+      await until(() => !document.querySelector('.handoff'));
+      return { again, failed: document.querySelectorAll('.tile.failed').length };
+    });
+    check(tiles.again, 'cutting out again should keep the picture under the light');
+    check(tiles.failed === 1, 'a photo that cannot be opened should show its error');
+    page.errors = page.errors.filter((e) => !/broken|decode|No space/i.test(e));
+    return page;
+  },
+
   async aiService() {
     const page = await open();
     await page.begin('ai', 4);
@@ -513,12 +591,17 @@ const scenarios = {
     await page.fill('#svUrl', `${base}/v1/`);
     await page.click('#svOk');
     check(await page.evaluate(() => !localStorage.getItem('re-photoroom.aiService')), 'the key must not be kept unless asked');
+    await page.evaluate(() => {
+      new MutationObserver(() => { window.waited ||= !!document.querySelector('#aiWait .handoff canvas'); }).observe(document.querySelector('#panel'), { subtree: true, childList: true });
+    });
     await page.click('[data-act="aigenerate"]');
     await page.idle();
     await page.waitForSelector('[data-airesult]');
+    check(await page.evaluate(() => window.waited), 'a tile should shimmer where the result will be');
+    check(await page.locator('.ai-candidate').count() === 1, 'the waiting tile should become the result');
     await page.shot('ai');
     check(aiCalls[0].path === '/v1/images/edits' && aiCalls[0].auth === 'Bearer test-key' && aiCalls[0].body.includes('name="image"'), 'wrong edit request');
-    await page.click('[data-airesult="0"]');
+    await page.click('[data-airesult]');
     await page.idle();
     check((await page.doc()).layers.length === 2, 'the result was not added');
     await page.fill('#aiPrompt', 'a red chair');
@@ -543,6 +626,47 @@ const scenarios = {
     await top('home');
     await page.evaluate(() => document.querySelector('#home').scrollTo(0, 200));
     await top('home, scrolled');
+    const toggle = page.locator('.tools-toggle');
+    const shown = () => page.locator('.home-tool:visible').count();
+    check(await shown() === 6, 'six tools should show at first');
+    await toggle.tap();
+    check(await shown() === 12, 'All tools should show every tool');
+    const [last, below] = await Promise.all([page.locator('.home-tool').last().boundingBox(), toggle.boundingBox()]);
+    check(below.y >= last.y + last.height - 1, 'the toggle should not split the tools');
+    await toggle.scrollIntoViewIfNeeded();
+    await toggle.tap();
+    check(await shown() === 6 && await toggle.evaluate((b) => { const r = b.getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight; }), 'closing should keep the toggle on screen');
+    /** Taps Cut-out, checks that the picker opens, and steps through the pop: its smallest, largest and last size, or null without one. */
+    const pop = async (p) => {
+      await p.evaluate(() => {
+        const face = document.querySelector('[data-tool="remove"] .tool-face');
+        window.pop = null;
+        face.animate = (...args) => {
+          window.pop = Element.prototype.animate.apply(face, args);
+          window.pop.pause();
+        };
+      });
+      await Promise.all([p.waitForEvent('filechooser'), p.locator('[data-tool="remove"]').click()]);
+      return p.evaluate(() => {
+        if (!window.pop) return null;
+        const face = window.pop.effect.target;
+        const sizes = [];
+        for (let t = 0; t < window.pop.effect.getTiming().duration; t += 5) {
+          window.pop.currentTime = t;
+          sizes.push(+getComputedStyle(face).scale || 1);
+        }
+        window.pop.finish();
+        return [Math.min(...sizes), Math.max(...sizes), +getComputedStyle(face).scale || 1];
+      });
+    };
+    const sizes = await pop(page);
+    check(sizes && sizes[0] < 0.93 && sizes[1] > 1.01 && sizes[2] > 0.99, `a tapped tool should pop: ${sizes}`);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    check(!(await pop(page)), 'no pop with less motion');
+    await page.emulateMedia({ reducedMotion: null });
+    const computer = await open();
+    check(!(await pop(computer)), 'no pop on a computer');
+    await computer.context().close();
     await page.begin('shadows', 0);
     await page.shot('phone-editor');
     await page.fits('phone editor');
@@ -645,13 +769,14 @@ const scenarios = {
     await page.waitForFunction(() => /Enhancing/.test(document.querySelector('.enhance-status')?.innerText));
     check(await page.isDisabled('#tool [data-t="done"]'), 'Done must wait for the result');
     await page.shot('enhance-running');
+    check(await page.locator('.tool-stage .handoff').count() === 1, 'the photo should shimmer while it is enhanced');
     await page.click('#tool [data-t="cancel"]');
     await page.evaluate(() => window.done);
     check((await page.doc()).w === 400 && (await page.doc()).layers[0].iw === 400, 'cancel must not change the design');
     await page.evaluate(() => window.__studio.showHome());
     await small(300, 300);
     await page.waitForSelector('.enhance-result:not(.hidden)', { timeout: 60000 });
-    const b = await page.locator('#tool canvas').boundingBox();
+    const b = await page.locator('.tool-stage > canvas').boundingBox();
     await page.mouse.move(b.x + b.width * 0.5, b.y + b.height * 0.5);
     await page.mouse.down();
     await page.mouse.move(b.x + b.width * 0.3, b.y + b.height * 0.5, { steps: 3 });
@@ -709,15 +834,15 @@ const scenarios = {
     const edit = async () => {
       await page.locator('.tile-menu-btn').first().click();
       await page.click('.menu-item:has-text("Fix cut-out")');
-      await page.waitForSelector('#tool canvas');
+      await page.waitForSelector('.tool-stage > canvas');
     };
     const tap = async (fx, fy) => {
-      const b = await page.locator('#tool canvas').boundingBox();
+      const b = await page.locator('.tool-stage > canvas').boundingBox();
       await page.mouse.click(b.x + b.width * fx, b.y + b.height * fy);
       await page.waitForSelector('#tool [data-t="undo"]:enabled', { timeout: 60000 });
     };
     await edit();
-    check((await page.innerText('.tool-status')).includes('MB'), 'the download size should be announced');
+    await page.waitForFunction(() => document.querySelector('.tool-status').innerText.includes('MB')); // the download size is announced
     await page.keyboard.press('Escape');
     await page.waitForSelector('#tool', { state: 'hidden' });
     check(!(await item()).cutoutOk, 'closing must not change the photo');

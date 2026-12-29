@@ -35,6 +35,8 @@
   --surface: #ffffff;
   --surface-2: #f4f4f4;
   --surface-3: #e6e6e6;
+  --veil: #cfcfcf; /* what a photo fades into while it is edited, and the strength of the light over it */
+  --sheen: 0.8;
   --line: #dcdcdc;
   --line-strong: #bdbdbd;
   --field-line: #757575;
@@ -98,6 +100,8 @@
     --surface: #1c1c1c;
     --surface-2: #252525;
     --surface-3: #303030;
+    --veil: #252525;
+    --sheen: 0.24;
     --line: #303030;
     --line-strong: #4d4d4d;
     --field-line: #808080;
@@ -346,24 +350,23 @@ a.btn { text-decoration: none; }
 .tile.selected .tile-thumb { box-shadow: var(--mark); }
 .tile-thumb canvas.tile-preview { max-width: 100%; max-height: 100%; width: auto; height: auto; display: none; background: var(--checker); }
 .tile.has-preview canvas.tile-preview { display: block; }
-.tile-placeholder { color: var(--field-line); }
-.tile:not(.processing) .tile-placeholder { display: none; }
-.tile-spinner {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: var(--text-sm);
-  font-weight: 600;
+/* An edit in progress (js/handoff.js): the photo fades under a moving light, then dissolves into the result.
+   Only opacity and transform move, so it stays smooth while the page is busy. */
+.handoff { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; background: var(--veil); pointer-events: none; transition: opacity 0.5s ease-in-out; }
+.handoff.leaving { opacity: 0; }
+.handoff canvas { width: 100%; height: 100%; opacity: 0.35; background: var(--checker); transition: opacity 0.25s ease-out; }
+.handoff i { position: absolute; inset: 0; background: linear-gradient(105deg, transparent 25%, rgb(255 255 255 / var(--sheen)) 50%, transparent 75%); transform: translateX(-100%); animation: sweep 1.6s ease-in-out infinite; }
+.handoff b { position: absolute; bottom: 8px; max-width: calc(100% - 16px); padding: 4px 9px; border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); font-size: var(--text-sm); font-weight: 600; line-height: 1.35; text-align: center; transition: opacity 0.2s ease-out 0.3s; }
+@starting-style {
+  .handoff canvas { opacity: 1; }
+  .handoff canvas.late, .handoff b { opacity: 0; } /* quick edits end before the words appear */
 }
-.tile:not(.processing) .tile-spinner, .tile.failed .tile-spinner, .tile.has-preview .tile-spinner { display: none; }
-.tile.processing .tile-spinner { display: flex; }
-.tile.processing .tile-preview, .tile.processing .tile-placeholder { visibility: hidden; }
+@keyframes sweep { to { transform: translateX(100%); } }
+.handoff.part { background: none; }
+.handoff.part canvas { opacity: 1; }
+.handoff.part > div { position: absolute; inset: 0; -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+.tile-thumb .handoff canvas { width: auto; height: auto; max-width: 100%; max-height: 100%; }
+.tile.away .handoff i { display: none; }
 .spinner { width: 22px; height: 22px; border-radius: 50%; border: 2.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin 0.75s linear infinite; }
 .btn.primary .spinner { border-color: color-mix(in srgb, var(--on-accent) 35%, transparent); border-top-color: var(--on-accent); }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -638,6 +641,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .layer-item .ltype { font-size: var(--text-xs); color: var(--muted); font-weight: 450; }
 .ai-candidates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px; }
 .ai-candidate { position: relative; aspect-ratio: 1; border-radius: var(--radius-sm); overflow: hidden; border: 0; padding: 0; background: var(--surface-2); transition: box-shadow var(--fast); }
+.ai-candidate .handoff canvas { object-fit: cover; }
 .ai-candidate img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .ai-candidate span { position: absolute; left: 6px; right: 6px; bottom: 6px; background: rgba(21, 21, 21, 0.86); color: #fff; font-size: var(--text-xs); font-weight: 600; padding: 4px 6px; border-radius: 4px; opacity: 0; transition: opacity var(--fast); }
 .ai-candidate:hover span, .ai-candidate:focus-visible span { opacity: 1; }
@@ -850,7 +854,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
     transition: opacity 0.2s ease-out;
   }
   @starting-style { .editing .stage { opacity: 0; } }
-  .stage-canvas { flex: 1 1 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
+  .stage-canvas { position: relative; flex: 1 1 0; min-height: 0; width: 100%; display: flex; align-items: center; justify-content: center; }
   .stage-canvas canvas { max-width: 100%; max-height: 100%; background: var(--checker); }
   .stage-label { max-width: 100%; font-size: var(--text-sm); font-weight: 550; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -882,6 +886,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
     transition-behavior: allow-discrete !important;
   }
   .spinner { animation-duration: 2.5s; }
+  .handoff i { animation: none; }
 }
 @media (prefers-reduced-motion: reduce) and (max-width: 960px) {
   .inspector { transform: none; opacity: 0; }

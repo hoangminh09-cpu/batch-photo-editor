@@ -10,7 +10,9 @@
 .tool-head .btn.primary, .tool-head .btn.primary:hover:not(:disabled), .tool-head .btn.primary:active:not(:disabled) { background: var(--highlight); color: var(--on-highlight); border-color: var(--highlight); }
 .tool-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; display: grid; place-items: center; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .tool-stage canvas { background: repeating-conic-gradient(#c6c6c6 0 25%, #ececec 0 50%) 0 0 / 18px 18px; }
-.tool-cursor { position: absolute; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
+.tool .handoff { --veil: var(--tool-foot); --sheen: 0.25; }
+.tool .handoff.part { background: none; --sheen: 0.7; }
+.tool-cursor { position: absolute; z-index: 1; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
 .tool-foot { background: var(--tool-foot); padding: 12px calc(16px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(16px + var(--safe-left)); display: flex; flex-direction: column; gap: 10px; align-items: center; }
 .tool-foot > * { width: 100%; max-width: 640px; }
 .tool-foot .seg { background: var(--tool-control); }
@@ -29,10 +31,16 @@
 
 .busy { position: fixed; inset: 0; z-index: 110; background: rgba(0, 0, 0, 0.35); display: grid; place-items: center; }
 .busy > div { background: var(--surface); color: var(--ink); border-radius: var(--radius); padding: 16px 22px; display: flex; align-items: center; gap: 12px; font-weight: 600; box-shadow: var(--shadow-lg); }
+/* The work shows on the photo, so this only blocks the page and tells screen readers. */
+.busy.on-photo { background: none; cursor: progress; }
+.busy.on-photo > div { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
 /* AI enhance */
 .enhance-status { color: #fff; font-size: var(--text-md); font-weight: 600; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
-.enhance-run .progress-track { margin-bottom: 8px; }
+/* Both states take the same room, so the photo stays still when it is done. */
+.enhance { display: grid; align-items: start; }
+.enhance > div { grid-area: 1 / 1; min-width: 0; }
+.enhance > .hidden { display: block !important; visibility: hidden; }
 .enhance-result .tool-row { margin-bottom: 8px; }
 
 .tool-foot .tool-status { flex: 1 1 180px; min-height: 2.9em; } /* room for two lines, so the photo does not jump */

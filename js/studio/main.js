@@ -17,7 +17,7 @@ import { $, askConfirm, askText, busy, closeMenu, closeModal, esc, icon, modalOp
 const { ed } = E;
 
 /* --------------------------------------------------------------- tools */
-/** The first six show on the home screen, the rest under All tools. */
+/** The first six always show on the home screen, the rest join the same grid after All tools. */
 const TOOLS = [
   ['remove', 'Cut-out', 'Remove the background', 'scissors'],
   ['scenes', 'AI backgrounds', 'Put a scene behind it', 'sparkles'],
@@ -32,7 +32,41 @@ const TOOLS = [
   ['ai', 'AI studio', 'Models, flat lays, written edits', 'user'],
   ['blank', 'Blank canvas', 'Start from any size', 'plus'],
 ];
-const toolButton = ([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></button>`;
+const toolButton = ([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><span class="tool-face"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></span></button>`;
+
+const isPhone = matchMedia('(pointer: coarse) and (max-width: 560px), (pointer: coarse) and (max-height: 560px)');
+const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
+/** On phones a tapped tool springs back like an iPhone app icon. Also covers taps too short to show the pressed state. */
+function popTool(button) {
+  if (!isPhone.matches || lessMotion.matches) return;
+  const face = button.querySelector('.tool-face');
+  const [spring, low] = [400, 0.92];
+  const now = +getComputedStyle(face).scale || 1;
+  const press = Math.max(0, 70 * (now - low) / (1 - low)); // none left after a long press
+  const total = press + spring;
+  const frames = [{ scale: now, offset: 0, easing: 'ease-out' }];
+  for (let t = 0; t <= spring; t += 16) {
+    // A lightly damped spring: about 2% past full size, then still.
+    const swing = Math.exp(-0.0115 * t) * (Math.cos(0.0264 * t) + 0.436 * Math.sin(0.0264 * t));
+    frames.push({ scale: 1 - (1 - low) * swing, offset: (press + t) / total });
+  }
+  frames.at(-1).scale = 1;
+  face.animate(frames, total);
+}
+
+let allTools = false;
+const toolsToggle = () => (allTools ? `Fewer tools ${icon('chevronUp', 16)}` : `All tools ${icon('chevronDown', 16)}`);
+function toggleTools(button, byKeyboard) {
+  const home = $('home');
+  const top = button.getBoundingClientRect().top;
+  allTools = !allTools;
+  button.parentElement.classList.toggle('all', allTools);
+  button.innerHTML = toolsToggle();
+  // The new tools come before this button, so the keyboard goes back to the first of them.
+  if (allTools && byKeyboard) button.parentElement.querySelector('.home-tool:nth-child(7)').focus();
+  // Closing takes away what is above the button, so keep it where it was pressed.
+  if (!allTools) home.scrollTop += button.getBoundingClientRect().top - top;
+}
 
 /** Creates a design from a photo, then runs the chosen tool on it. */
 async function start(tool, files) {
@@ -200,8 +234,7 @@ async function renderHome() {
         <a class="btn" id="openBatch" href="./batch.html" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
     ${isFirstVisit(designs) ? firstSteps() : ''}
     <h2 class="home-title">Tools</h2>
-    <div class="home-tools">${TOOLS.slice(0, 6).map(toolButton).join('')}</div>
-    <details class="all-tools"><summary class="btn">All tools ${icon('chevronDown', 15)}</summary><div class="home-tools">${TOOLS.slice(6).map(toolButton).join('')}</div></details>
+    <div class="home-tools${allTools ? ' all' : ''}">${TOOLS.map(toolButton).join('')}<button class="tools-toggle" data-home="tools">${toolsToggle()}</button></div>
     <h2 class="home-title">Your designs</h2>
     ${designs.length
       ? `<div class="projects-grid">${designs.map((d) => `<article class="project-card"><button class="card-open" data-open="${d.id}" aria-label="Open ${esc(d.name)}"></button><div class="project-thumb">${d.thumb ? `<img src="${d.thumb}" alt="" style="object-fit:contain">` : `<span class="ph">${icon('image', 32)}</span>`}</div>
@@ -348,10 +381,14 @@ function bind() {
     const b = e.target.closest('button');
     const d = b?.dataset;
     if (!d) return;
-    if (d.tool) await runTool(d.tool);
+    if (d.tool) {
+      popTool(b);
+      await runTool(d.tool);
+    }
     else if (d.open) (await openDesign(d.open)) || toast('That design could not be opened', 'danger');
     else if (d.dmenu) designMenu(b, d.dmenu);
     else if (d.home === 'service') connectDialog();
+    else if (d.home === 'tools') toggleTools(b, !e.detail);
     else if (d.home) {
       const files = await pickFiles({ multiple: d.home === 'photo', camera: d.home === 'camera' });
       if (files.length) await start('open', files);

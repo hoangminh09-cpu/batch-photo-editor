@@ -1,5 +1,6 @@
 /** Full-screen pixel tools: Fix cut-out, Retouch, Enhance and Crop. */
 import { clamp } from '../util.js';
+import { handoff } from '../handoff.js';
 import { isTouch, keepAwake } from '../platform.js';
 import { pickedAlpha, releaseCanvas } from '../imageproc.js';
 import { enhancedSize, enhancePhoto } from './enhance.js';
@@ -36,6 +37,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
       view.x = clamp(view.x, -mx, mx);
       view.y = clamp(view.y, -my, my);
       Object.assign(canvas.style, { width: `${width * s}px`, height: `${height * s}px`, transform: `translate(${view.x}px, ${view.y}px)` });
+      api.hand?.fit();
       api.onLayout?.();
     };
     const api = {
@@ -46,7 +48,10 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
         const r = canvas.getBoundingClientRect();
         return { x: ((e.clientX - r.left) / r.width) * width, y: ((e.clientY - r.top) / r.height) * height };
       },
+      /** Shows work in progress on the photo. */
+      shimmer: (options) => (api.hand = handoff(stage, canvas, { match: canvas, ...options })),
       close(value) {
+        api.hand?.drop();
         removeEventListener('resize', layout);
         active = null;
         el.classList.add('hidden');
@@ -123,6 +128,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
     addEventListener('resize', layout);
     layout();
     api.redraw();
+    api.onReady?.();
   });
 }
 
@@ -358,7 +364,8 @@ export async function editCutout(src, mask, makeAuto) {
       api.$('#tAuto').onclick = async () => {
         if (picking) return;
         picker.rest(); // makes room for the cut-out model
-        const auto = await busy('Finding the subject…', makeAuto);
+        const label = 'Finding the subject…';
+        const auto = await busy(label, makeAuto, { over: () => api.shimmer({ label }) });
         if (active !== api) return;
         status(tapHint());
         if (!auto) return;
@@ -416,7 +423,7 @@ export function retouch(source) {
         painted = false;
         const area = mask;
         mask = makeCanvas(W, H);
-        const out = await busy('Retouching…', () => inpaint(src, area));
+        const out = await busy('Retouching…', () => inpaint(src, area), { over: () => api.shimmer({ area }) });
         if (active !== api) return;
         if (out) {
           history.push(src);
@@ -451,15 +458,15 @@ export async function aiEnhance(source) {
   const allowSleep = await keepAwake();
   const out = await openTool(
     'Enhance', W, H,
-    `<div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div><div class="progress-track"><div class="progress-fill"></div></div>
+    `<div class="enhance"><div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div>
       <p class="hint">Runs on this device and can take a few minutes on a phone. The first use downloads up to 20 MB. Keep this page open.</p></div>
     <div class="enhance-result hidden"><div class="tool-row">${slider('tStrength', 'Strength', 0, 100, 70)}</div>
-      <p class="hint">Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div>`,
+      <p class="hint">Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div></div>`,
     (api) => {
       const { ctx, canvas } = api;
       const done = api.$('[data-t="done"]');
       const text = api.$('.enhance-status span');
-      let split = null; // while it runs, finished tiles replace the photo
+      let split = null; // no comparison while it runs
       done.disabled = true;
       api.$('[data-t="undo"]').classList.add('hidden');
       const strength = () => +api.$('#tStrength').value / 100;
@@ -516,13 +523,10 @@ export async function aiEnhance(source) {
       const show = ({ download, done: n, total, left }) => {
         if (active !== api) return;
         const pct = n ? (n / total) * 100 : download || 0;
-        api.$('.enhance-run .progress-fill').style.scale = `${pct}% 1`;
         if (!n) text.textContent = download < 100 ? `Loading the model: ${download}%` : 'Starting…';
-        else {
-          text.textContent = `Enhancing: ${Math.round(pct)}%${n < total ? `, about ${left < 60 ? `${Math.max(1, Math.round(left))} s` : `${Math.ceil(left / 60)} min`} left` : ''}`;
-          api.redraw();
-        }
+        else text.textContent = `Enhancing: ${Math.round(pct)}%${n < total ? `, about ${left < 60 ? `${Math.max(1, Math.round(left))} s` : `${Math.ceil(left / 60)} min`} left` : ''}`;
       };
+      api.onReady = () => api.shimmer();
       enhancePhoto(source, after, show, stopper.signal).then(
         () => {
           if (active !== api) return;
@@ -530,7 +534,8 @@ export async function aiEnhance(source) {
           done.disabled = false;
           api.$('.enhance-run').classList.add('hidden');
           api.$('.enhance-result').classList.remove('hidden');
-          dispatchEvent(new Event('resize')); // the controls changed height
+          api.redraw();
+          api.hand.finish();
         },
         (e) => {
           if (active !== api) return;

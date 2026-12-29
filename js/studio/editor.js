@@ -1,4 +1,5 @@
 /** The design editor: canvas interaction, history, saving and image operations. Panels are in panels.js. */
+import { handoff } from '../handoff.js';
 import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
@@ -113,10 +114,14 @@ const canvas = $('view');
 const stage = $('stage');
 const box = $('selBox');
 let raf = 0;
+let nextShape = null; // the size an edit is about to give the design
+
+/** Runs an edit that shows on the design itself, see handoff.js. */
+export const editing = (label, work) => busy(label, work, { over: () => handoff($('frame'), canvas, { label }) });
 
 export function layoutStage() {
   if (!ed.doc || !stage.clientWidth) return;
-  const { doc } = ed;
+  const doc = nextShape || ed.doc;
   const narrow = innerWidth < 900;
   const m = narrow ? 20 : 48;
   const fitIn = (w, h) => Math.min((w - m * 2) / doc.w, (h - m * 2) / doc.h);
@@ -562,7 +567,7 @@ async function setMask(l, mask) {
 /** finish(layer) can adjust the cut-out photo within the same undo step. */
 export async function removeBackground(l = mainSubject(ed.doc), finish) {
   if (!l || l.type !== 'photo') return false;
-  const res = await busy('Removing background…', async () => {
+  const res = await editing('Removing background…', async () => {
     const { mask, ok } = await autoMask(l.srcId);
     if (!ok) return false;
     await setMask(l, mask);
@@ -598,7 +603,7 @@ export async function openCutout(l) {
   });
   const layer = layerById(l.id);
   if (!out || !layer) return;
-  await busy('Applying…', async () => {
+  await editing('Applying…', async () => {
     await setMask(layer, out === 'none' ? null : out);
     commit();
   });
@@ -608,7 +613,7 @@ export async function openRetouch(l) {
   const out = await retouch(await loadImage(l.srcId));
   const layer = layerById(l.id);
   if (!out || !layer) return;
-  await busy('Applying…', async () => {
+  await editing('Applying…', async () => {
     layer.srcId = await storePhoto(out);
     await refresh();
     commit();
@@ -621,7 +626,7 @@ export async function openEnhance(l) {
   const out = await aiEnhance(src);
   const layer = layerById(l.id);
   if (!out || !layer) return undefined;
-  return busy('Applying…', async () => {
+  return editing('Applying…', async () => {
     layer.srcId = await storePhoto(out);
     Object.assign(layer, { iw: out.width, ih: out.height });
     await refresh();
@@ -641,7 +646,7 @@ export async function openCrop(l) {
 }
 
 export async function replacePhoto(l, file) {
-  await busy('Replacing…', async () => {
+  await editing('Replacing…', async () => {
     const { id, canvas: c } = await importImage(file);
     const cut = !!l.maskId;
     const area = Math.max(l.w, l.h);
@@ -700,7 +705,7 @@ export async function resizeTo(w, h, mode, zoomOut = 1) {
     commit();
     return;
   }
-  await busy('Expanding the picture…', async () => {
+  await editing('Expanding the picture…', async (_, hand) => {
     const s = Math.min(1, 1600 / Math.max(w, h));
     const pic = makeCanvas(doc.w * s, doc.h * s);
     const pctx = pic.getContext('2d');
@@ -711,6 +716,10 @@ export async function resizeTo(w, h, mode, zoomOut = 1) {
     const k = Math.min(W / pic.width, H / pic.height) * zoomOut;
     const iw = pic.width * k;
     const ih = pic.height * k;
+    nextShape = { w, h };
+    layoutStage();
+    hand.place((W - iw) / 2 / W, (H - ih) / 2 / H, iw / W, ih / H);
+    await new Promise((r) => setTimeout(r, 30)); // shows the new shape before the heavy work
     const wide = makeCanvas(W, H);
     const wctx = wide.getContext('2d');
     wctx.imageSmoothingQuality = 'high';
@@ -737,10 +746,14 @@ export async function resizeTo(w, h, mode, zoomOut = 1) {
       Object.assign(target.fx, { gain: null, adjust: {}, filter: { name: 'none', amount: 100 } });
       target.fx.blur.amount = 0;
     }
+    nextShape = null;
     layoutStage();
     await refresh();
     commit();
   });
+  if (!nextShape) return;
+  nextShape = null; // it failed
+  layoutStage();
 }
 
 /* -------------------------------------------------------------- export */

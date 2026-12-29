@@ -10,6 +10,7 @@ import {
   croppedSideNames,
   ignoresCropped,
 } from './imageproc.js';
+import { handoff } from './handoff.js';
 import { sizeList } from './sizes.js';
 import { generateScenes, rememberBackground, loadRecentBackgrounds, dataUrlToBlob } from './ai.js';
 import {
@@ -177,6 +178,8 @@ function updateTopbar() {
 const tileEls = new Map(); // itemId -> tile element
 const itemStamps = new Map(); // itemId -> number
 let gridObserver = null;
+/** Only tiles on screen shimmer and dissolve: the movement would slow down the cut-outs. */
+const awayObserver = new IntersectionObserver((entries) => entries.forEach((en) => en.target.classList.toggle('away', !en.isIntersecting)));
 
 const previewQueue = [];
 let previewActive = 0;
@@ -218,6 +221,7 @@ function updateTileState(el, item) {
   if (item.status === 'failed') {
     const err = el.querySelector('.tile-err-text');
     if (err) err.textContent = item.error || 'Processing failed';
+    endShimmer(el);
   }
   const nameEl = el.querySelector('.tile-name');
   if (nameEl && nameEl.textContent !== item.name) {
@@ -226,7 +230,50 @@ function updateTileState(el, item) {
   }
 }
 
+/** A tile being worked on shows its picture, or else the original photo, under a moving light. */
+function shimmerTile(itemId, el, label) {
+  if (el._hand) return;
+  const seen = el.classList.contains('has-preview');
+  const hand = handoff(el.querySelector('.tile-thumb'), seen ? el.querySelector('canvas.tile-preview') : null, { label });
+  el._hand = hand;
+  if (seen) return;
+  if (store.cutting.has(itemId)) originalSoon(itemId, el);
+  setTimeout(() => el._hand === hand && showOriginal(itemId, el), 1200);
+}
+
+/**
+ * Puts the original under the light. Done when its cut-out starts, as both then share one
+ * decoded copy: decoding every waiting photo first made a batch take a third longer. Photos
+ * on screen that wait for long get theirs sooner.
+ */
+function showOriginal(itemId, el) {
+  const hand = el?._hand;
+  if (!hand) return;
+  if (el.classList.contains('away')) return;
+  enqueuePreview(async () => {
+    const item = store.project?.items[itemId];
+    if (!item || hand.pictured || !el.isConnected || el._hand !== hand || item.status !== 'processing') return;
+    hand.picture(await renderItem(item, store.getBlob, { maxDim: 360 }));
+  });
+}
+
+/** A cut-out that is done in a moment needs no original first. */
+function originalSoon(itemId, el) {
+  const hand = el?._hand;
+  if (hand) setTimeout(() => el._hand === hand && showOriginal(itemId, el), 150);
+}
+
+function endShimmer(el) {
+  if (el.classList.contains('away')) el._hand?.drop();
+  else el._hand?.finish();
+  el._hand = null;
+}
+
 function scheduleTileRender(itemId, el) {
+  if (store.project?.items[itemId]?.status === 'processing') {
+    shimmerTile(itemId, el, 'Cutting out…');
+    return;
+  }
   const stamp = el._targetStamp ?? getStamp(itemId);
   el._targetStamp = stamp;
   if (el._renderedStamp === stamp || editorOpen()) return;
@@ -238,6 +285,7 @@ function scheduleTileRender(itemId, el) {
     try {
       canvas = await renderItem(item, store.getBlob, { maxDim: 360 });
     } catch {
+      endShimmer(el);
       return;
     }
     if (!el.isConnected || el._targetStamp !== stamp) return;
@@ -250,6 +298,7 @@ function scheduleTileRender(itemId, el) {
     ctx.drawImage(canvas, 0, 0);
     el.classList.add('has-preview');
     el._renderedStamp = stamp;
+    endShimmer(el);
   });
 }
 
@@ -270,9 +319,7 @@ function tileHtml(item, index) {
   const selected = store.selection.has(item.id);
   return `<div class="tile ${selected ? 'selected' : ''} ${item.status === 'processing' ? 'processing' : ''} ${item.status === 'failed' ? 'failed' : ''}" data-id="${item.id}" tabindex="0" role="option" aria-selected="${selected}">
     <div class="tile-thumb">
-      <div class="tile-placeholder">${svgIcon('image', 34)}</div>
       <canvas class="tile-preview"></canvas>
-      <div class="tile-spinner"><span class="spinner"></span><span>Cutting out…</span></div>
       <button class="tile-check" data-action="tile-check" title="Select" aria-label="Select ${escapeHtml(item.name)}">${svgIcon('check', 13)}</button>
       <div class="tile-error">${svgIcon('image', 24)}<span class="tile-err-text"></span><button class="btn sm" data-action="tile-retry">${svgIcon('retry', 13)} Retry</button></div>
     </div>
@@ -317,6 +364,7 @@ function renderGrid() {
     gridObserver = null;
   }
   tileEls.clear();
+  awayObserver.disconnect();
   if (!ws || !hasItems) {
     elGrid.innerHTML = '';
     return;
@@ -358,6 +406,7 @@ function renderGrid() {
     el._targetStamp = getStamp(id);
     el._visible = false;
     if (item) updateTileState(el, item);
+    awayObserver.observe(el);
     if (observer) observer.observe(el);
     else {
       el._visible = true;
@@ -545,13 +594,36 @@ function closeEditor() {
   document.activeElement?.blur?.(); // commits a text field that is being edited
   inspector.classList.remove('open');
   document.body.classList.remove('editing');
-  stage.querySelector('.stage-canvas').replaceChildren();
+  clearStage();
   renderSelectionBar();
   for (const [id, el] of tileEls) if (el._visible) scheduleTileRender(id, el);
 }
 
 let stageBusy = false;
 let stageDirty = false;
+let stageItem = null; // the photo shown
+let stageHand = null;
+
+function clearStage() {
+  stageHand?.drop();
+  stageHand = stageItem = null;
+  stage.querySelector('.stage-canvas').replaceChildren();
+}
+
+function showOnStage(id, canvas, processing) {
+  if (stageItem !== id) clearStage();
+  stageItem = id;
+  const host = stage.querySelector('.stage-canvas');
+  const old = host.querySelector(':scope > canvas');
+  if (old) old.replaceWith(canvas);
+  else host.append(canvas);
+  if (processing) stageHand ||= handoff(host, canvas, { match: canvas });
+  else {
+    stageHand?.finish();
+    stageHand = null;
+  }
+}
+
 /** Live preview above the sheet. Renders one at a time, always ending on the latest state. */
 async function refreshStage() {
   stageDirty = true;
@@ -562,13 +634,14 @@ async function refreshStage() {
     const item = store.firstSelected;
     if (!editorOpen() || !item) break;
     const n = store.selection.size;
+    const processing = item.status === 'processing';
     stage.querySelector('.stage-label').textContent =
-      item.status === 'processing' ? 'Cutting out…' : n > 1 ? `Editing ${n} photos` : item.name;
+      processing ? 'Cutting out…' : n > 1 ? `Editing ${n} photos` : item.name;
     try {
       const canvas = await renderItem(item, store.getBlob, { maxDim: 1000 });
-      if (editorOpen()) stage.querySelector('.stage-canvas').replaceChildren(canvas);
+      if (editorOpen()) showOnStage(item.id, canvas, processing);
     } catch {
-      stage.querySelector('.stage-canvas').replaceChildren();
+      clearStage();
     }
   }
   stageBusy = false;
@@ -2179,10 +2252,18 @@ async function fixCutout(id) {
     toast('The cut-out editor could not be loaded. Check your connection and try again.', 'danger', 5000);
     return;
   }
-  const res = await cutoutEditor.fixCutout(source, item.cutoutOk ? store.getBlob(item.cutoutBlobId) : null);
-  if (!res) return;
-  if (store.project?.id === pid && store.setManualCutout(id, res)) toast(`Cut-out updated${undoHint}`, 'success', 2600);
-  else toast('This photo changed in the meantime, so the cut-out was not saved.', 'warning', 5000);
+  let el = null;
+  const res = await cutoutEditor.fixCutout(source, item.cutoutOk ? store.getBlob(item.cutoutBlobId) : null, () => {
+    el = tileEls.get(id);
+    if (el) shimmerTile(id, el, 'Applying…');
+    return { finish() {} }; // the tile finishes when its new preview is painted
+  });
+  if (res && store.project?.id === pid && store.setManualCutout(id, res)) {
+    toast(`Cut-out updated${undoHint}`, 'success', 2600);
+    return;
+  }
+  if (el) endShimmer(el);
+  if (res) toast('This photo changed in the meantime, so the cut-out was not saved.', 'warning', 5000);
 }
 
 function openTileMenu(anchor, id) {
@@ -2344,6 +2425,7 @@ function isTypingTarget(t) {
 function bindEvents() {
   /* ---- store events */
   store.addEventListener('change', onStoreChange);
+  store.addEventListener('cutting', (e) => originalSoon(e.detail, tileEls.get(e.detail)));
   store.addEventListener('saving', () => setSaveState('saving'));
   store.addEventListener('saved', () => setSaveState('saved'));
   store.addEventListener('removed', async () => {

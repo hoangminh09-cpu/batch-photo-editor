@@ -73,6 +73,7 @@ export class BatchStore extends EventTarget {
     this._txSnapshot = null;
     this._queue = [];
     this._active = 0;
+    this.cutting = new Set(); // items whose cut-out is being made right now
     this._jobs = new Set(); // ids of photos whose cut-out is queued or running
     this._saved = new Map(); // project id -> { rev, state, thumbnail } as last read or written
     this._tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(TAB_LOCK);
@@ -673,7 +674,9 @@ export class BatchStore extends EventTarget {
     try {
       const srcBlob = this.blobs.get(item.sourceBlobId);
       if (!srcBlob) throw new Error('missing source image');
-      const res = await computeCutout(srcBlob, { ai });
+      this.cutting.add(itemId);
+      this.dispatchEvent(new CustomEvent('cutting', { detail: itemId }));
+      const res = await computeCutout(srcBlob, { ai }).finally(() => this.cutting.delete(itemId));
       this._jobs.delete(itemId);
       if (!this.project || this.project.id !== projectId) return;
       const live = this.project.items[itemId];

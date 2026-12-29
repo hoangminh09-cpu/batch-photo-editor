@@ -19,9 +19,10 @@ async function toCanvas(blob) {
 
 /**
  * cutout is null when the whole photo is in use. Resolves to null when nothing changed,
- * { whole: true } to use the whole photo, or a result like computeCutout's.
+ * { whole: true } to use the whole photo, or a result like computeCutout's. `over` shows the
+ * last step on the photo, see busy().
  */
-export async function fixCutout(source, cutout) {
+export async function fixCutout(source, cutout, over) {
   const opened = await busy('Opening…', async () => [await toCanvas(source), cutout && (await toCanvas(cutout))]);
   if (!opened) return null;
   const [photo, mask] = opened;
@@ -38,7 +39,7 @@ export async function fixCutout(source, cutout) {
     const r = await cutoutFromMask(source, out);
     if (r.coverage > 0.9995) throw new Error('Nothing of the photo was left, so the cut-out was not changed.');
     return r;
-  });
+  }, { over });
   releaseCanvas(out);
   return res || null;
 }
