@@ -230,11 +230,13 @@ function updateTileState(el, item) {
   }
 }
 
+const CUTTING = { label: 'Cutting out…', musing: true };
+
 /** A tile being worked on shows its picture, or else the original photo, under a moving light. */
-function shimmerTile(itemId, el, label) {
+function shimmerTile(itemId, el, words) {
   if (el._hand) return;
   const seen = el.classList.contains('has-preview');
-  const hand = handoff(el.querySelector('.tile-thumb'), seen ? el.querySelector('canvas.tile-preview') : null, { label });
+  const hand = handoff(el.querySelector('.tile-thumb'), seen ? el.querySelector('canvas.tile-preview') : null, words);
   el._hand = hand;
   if (seen) return;
   if (store.cutting.has(itemId)) originalSoon(itemId, el);
@@ -271,7 +273,7 @@ function endShimmer(el) {
 
 function scheduleTileRender(itemId, el) {
   if (store.project?.items[itemId]?.status === 'processing') {
-    shimmerTile(itemId, el, 'Cutting out…');
+    shimmerTile(itemId, el, CUTTING);
     return;
   }
   const stamp = el._targetStamp ?? getStamp(itemId);
@@ -617,7 +619,7 @@ function showOnStage(id, canvas, processing) {
   const old = host.querySelector(':scope > canvas');
   if (old) old.replaceWith(canvas);
   else host.append(canvas);
-  if (processing) stageHand ||= handoff(host, canvas, { match: canvas });
+  if (processing) stageHand ||= handoff(host, canvas, { match: canvas, ...CUTTING });
   else {
     stageHand?.finish();
     stageHand = null;
@@ -635,8 +637,7 @@ async function refreshStage() {
     if (!editorOpen() || !item) break;
     const n = store.selection.size;
     const processing = item.status === 'processing';
-    stage.querySelector('.stage-label').textContent =
-      processing ? 'Cutting out…' : n > 1 ? `Editing ${n} photos` : item.name;
+    stage.querySelector('.stage-label').textContent = n > 1 ? `Editing ${n} photos` : item.name;
     try {
       const canvas = await renderItem(item, store.getBlob, { maxDim: 1000 });
       if (editorOpen()) showOnStage(item.id, canvas, processing);
@@ -2214,7 +2215,7 @@ async function fixCutout(id) {
   let el = null;
   const res = await cutoutEditor.fixCutout(source, item.cutoutOk ? store.getBlob(item.cutoutBlobId) : null, () => {
     el = tileEls.get(id);
-    if (el) shimmerTile(id, el, 'Applying…');
+    if (el) shimmerTile(id, el, { label: 'Applying…' });
     return { finish() {} }; // the tile finishes when its new preview is painted
   });
   if (res && store.project?.id === pid && store.setManualCutout(id, res)) {

@@ -163,6 +163,42 @@ async function pulling(page) {
   return { cdp, touch, band, at, settle, pull, scroll };
 }
 
+/** For the press scenarios: holds down every button on screen, and checks that each shrinks to 97%. */
+function pressing(page) {
+  const seen = new Set();
+  const all = async (where, want = 0.97) => {
+    const [names, wrong] = await page.evaluate(async (size) => {
+      // Only one thing can really be held at a time, so the class .held stands in for :active.
+      const add = (rules) => {
+        for (const r of rules) {
+          if (r.selectorText?.includes(':active') && !r.selectorText.includes('.held')) r.selectorText += `, ${r.selectorText.replaceAll(':active', '.held')}`;
+          if (r.cssRules) add(r.cssRules);
+        }
+      };
+      for (const sheet of document.styleSheets) add(sheet.cssRules);
+      const shown = [...document.querySelectorAll('button:not(:disabled), .btn:not(:disabled), summary')].filter((b) => b.checkVisibility({ visibilityProperty: true }) && !b.matches('.card-open'));
+      const faces = shown.map((b) => (b.matches('.home-tool') ? b.querySelector('.tool-face') : b.matches('.tools-toggle') ? b.firstElementChild : b));
+      const hold = async (on) => {
+        shown.forEach((b) => b.classList.toggle('held', on));
+        faces.forEach((el) => getComputedStyle(el).scale); // reading a style starts its transition
+        await Promise.allSettled(faces.flatMap((el) => el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
+      };
+      await hold(true);
+      const name = (b) => b.className.replace(/\b(active|hot|held)\b/g, '').trim() || b.id || `${b.parentElement.className} ${b.localName}`;
+      const bad = shown.filter((b, i) => {
+        const st = getComputedStyle(faces[i]);
+        return Math.abs((+st.scale || 1) - size) > 0.001 || (size < 1 && !/scale/.test(st.transitionProperty));
+      });
+      const res = [shown.map(name), bad.map(name)];
+      await hold(false);
+      return res;
+    }, want);
+    names.forEach((n) => seen.add(n));
+    check(names.length && !wrong.length, `${where}: ${wrong.length} of ${names.length} buttons do not press: ${[...new Set(wrong)]}`);
+  };
+  return { all, seen };
+}
+
 const scenarios = {
   async effects() {
     const page = await open();
@@ -637,6 +673,65 @@ const scenarios = {
     return page;
   },
 
+  /** While photos are cut out, their label moves through words that blur into each other. */
+  async musings() {
+    const page = await open();
+    await page.goto(`${base}/batch.html`);
+    const watch = (many) => page.evaluate(async (n) => {
+      const { handoff } = await import('/js/handoff.js');
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      const hosts = Array.from({ length: n }, (_, i) => {
+        const h = document.createElement('div');
+        h.style.cssText = `position:fixed;z-index:999;left:${20 + (i % 3) * 200}px;top:${80 + Math.floor(i / 3) * 200}px;width:180px;height:180px;background:#777`;
+        document.body.append(h);
+        return h;
+      });
+      window.hands = hosts.map((h) => handoff(h, null, { label: 'Cutting out…', musing: true }));
+      const labels = hosts.map((h) => h.querySelector('b'));
+      const first = labels.map((b) => b.innerText);
+      const b = labels[0];
+      const seen = new Set();
+      const widths = new Set();
+      let [blur, shift, fade] = [0, 0, 1];
+      const end = performance.now() + 7500;
+      while (performance.now() < end) {
+        await new Promise(requestAnimationFrame);
+        const st = getComputedStyle(b.firstElementChild);
+        seen.add(b.innerText);
+        widths.add(b.offsetWidth);
+        if (performance.now() < end - 6500) continue; // the first word arrives with its label
+        blur = Math.max(blur, parseFloat(st.filter.slice(5)) || 0);
+        shift = Math.max(shift, Math.abs(parseFloat(st.translate.split(' ')[1]) || 0));
+        fade = Math.min(fade, +st.opacity);
+      }
+      const name = b.ariaLabel;
+      const away = hosts[1];
+      away.classList.add('away');
+      await sleep(300);
+      const still = away.innerText;
+      window.hands[2].finish();
+      await sleep(3800);
+      const res = { first, seen: [...seen], widths: widths.size, blur, shift, fade, name, still: away.innerText === still, left: hosts[2].childElementCount };
+      window.hands.forEach((h) => h.drop());
+      hosts.forEach((h) => h.remove());
+      return res;
+    }, many);
+    const run = watch(6);
+    await page.waitForFunction(() => document.querySelector('.musing .out'));
+    await page.shot('musings');
+    const r = await run;
+    check(new Set(r.first).size === 6, `neighbours should differ: ${r.first}`);
+    check(r.seen.length >= 3 && r.seen.every((w) => /^[A-Z][a-z]+…$/.test(w)), `the words should change: ${r.seen}`);
+    check(r.blur > 1.5 && r.shift > 2 && r.fade < 0.2 && r.widths > 3, `the words should blur into each other: ${JSON.stringify(r)}`);
+    check(r.name === 'Cutting out…', 'screen readers should hear what is going on');
+    check(r.still, 'words off screen should rest');
+    check(r.left === 0, 'the words should go with the light');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const calm = await watch(3);
+    check(calm.seen.length >= 3 && calm.blur === 0 && calm.shift === 0 && calm.fade < 0.2, `only a fade with less motion: ${JSON.stringify(calm)}`);
+    return page;
+  },
+
   async aiService() {
     const page = await open();
     await page.begin('ai', 4);
@@ -669,6 +764,74 @@ const scenarios = {
     return page;
   },
 
+  /** Every button gives a little while it is pressed, and still works when pressed at its edge. */
+  async press() {
+    const page = await open();
+    const { all, seen } = pressing(page);
+    await all('home');
+    await page.click('.tools-toggle');
+    await page.waitForTimeout(350);
+    await all('all tools');
+    await page.begin('blank', 0);
+    await page.begin('shadows', 0);
+    for (const t of ['background', 'insert', 'more', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
+      await page.tab(t);
+      await all(t);
+      await page.shot(`press-${t}`);
+    }
+    await page.tab('background');
+    for (const t of ['gradient', 'image', 'scenes', 'color']) {
+      await page.click(`[data-bgtab="${t}"]`);
+      await all(`background ${t}`);
+    }
+
+    // Right at the edge, the button shrinks away from the pointer. The click must still count.
+    await page.tab('insert');
+    for (const [sel, corner] of [['[data-shape]', 0], ['[data-sticker]', 0], ['[data-textstyle="1"]', 0], ['[data-textstyle="2"]', 1]]) {
+      const b = await page.locator(sel).first().boundingBox();
+      const before = (await page.doc()).layers.length;
+      await page.mouse.move(corner ? b.x + b.width - 0.6 : b.x + 0.6, b.y + b.height / 2);
+      await page.mouse.down();
+      await page.waitForTimeout(250);
+      await page.mouse.up();
+      await page.idle();
+      check((await page.doc()).layers.length === before + 1, `a press at the edge of ${sel} was lost`);
+      await page.tab('insert');
+    }
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await all('less motion', 1);
+    await page.emulateMedia({ reducedMotion: null });
+    for (const n of ['tool-btn', 'swatch-btn', 'more-row', 'home-tool', 'icon-btn']) check([...seen].some((x) => x.includes(n)), `never pressed: ${n}`);
+    return page;
+  },
+
+  async pressBatch() {
+    const page = await open();
+    const { all, seen } = pressing(page);
+    await page.goto(`${base}/batch.html`);
+    await page.waitForFunction(() => window.__rePhotoroom);
+    await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(3)));
+    await page.waitForSelector('.tile-menu-btn');
+    await page.waitForFunction(() => document.querySelectorAll('.tile.has-preview:not(.processing)').length === 3);
+    await page.locator('.tile').first().click();
+    await page.waitForTimeout(500); // the selection bar is drawn again once the photo is ready
+    for (const t of await page.locator('.insp-tab').evaluateAll((l) => l.map((x) => x.dataset.tab))) {
+      await page.click(`.insp-tab[data-tab="${t}"]`);
+      await all(`batch ${t}`);
+    }
+    await page.locator('.tile-menu-btn').first().click();
+    await all('batch menu');
+    // The item grows its clickable area while pressed, which must not bring up scroll bars.
+    const item = await page.locator('.menu-item').first().boundingBox();
+    await page.mouse.move(item.x + 20, item.y + 10);
+    await page.mouse.down();
+    check(await page.evaluate(() => { const m = document.querySelector('.menu'); return m.offsetHeight - m.clientHeight <= 2 && m.offsetWidth - m.clientWidth <= 2; }), 'a pressed menu item should not bring up scroll bars');
+    await page.mouse.move(2, 400);
+    await page.mouse.up();
+    await page.shot('press-batch');
+    for (const n of ['tool-btn', 'swatch-btn', 'insp-tab', 'menu-item', 'tile-check', 'tile-menu-btn', 'icon-btn']) check([...seen].some((x) => x.includes(n)), `never pressed: ${n}`);
+    return page;
+  },
   /** Menus grow out of their button, settle beside it and shrink back into it. */
   async menus() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
@@ -791,13 +954,51 @@ const scenarios = {
     const toggle = page.locator('.tools-toggle');
     const shown = () => page.locator('.home-tool:visible').count();
     check(await shown() === 6, 'six tools should show at first');
-    await toggle.tap();
+    /** Presses the toggle and holds the slide at `ms`. Returns the height of the other tools then. */
+    const slideAt = (p, ms) => p.evaluate((t) => {
+      const more = document.querySelector('.more-tools');
+      document.querySelector('.tools-toggle').click();
+      for (const a of more.getAnimations({ subtree: true })) { a.pause(); a.currentTime = t; }
+      return more.offsetHeight;
+    }, ms);
+    const settled = async (p) => {
+      await p.evaluate(() => { for (const a of document.querySelector('.home-tools').getAnimations({ subtree: true })) a.play(); });
+      await p.waitForFunction(() => !document.querySelector('.home-tools.moving'));
+    };
+    await toggle.evaluate((b) => { document.querySelector('#home').scrollTop += b.getBoundingClientRect().top - 420; });
+    const part = await slideAt(page, 60);
+    await page.shot('phone-tools-opening');
+    await settled(page);
+    const full = await page.locator('.more-tools').evaluate((el) => el.offsetHeight);
+    check(part > 0 && part < full, `the tools should slide open: ${part} of ${full}`);
     check(await shown() === 12, 'All tools should show every tool');
+    await page.shot('phone-tools-open');
+    await page.evaluate(() => { const b = document.querySelector('.tools-toggle'); b.click(); b.click(); });
+    await settled(page);
+    check(await shown() === 12 && await toggle.innerText() === 'Fewer tools', 'a double press should end where it began');
     const [last, below] = await Promise.all([page.locator('.home-tool').last().boundingBox(), toggle.boundingBox()]);
     check(below.y >= last.y + last.height - 1, 'the toggle should not split the tools');
-    await toggle.scrollIntoViewIfNeeded();
+    // Just below the top bar, where closing would pull the toggle under it.
+    await toggle.evaluate((b) => { document.querySelector('.home-inner').style.paddingBottom = '900px'; document.querySelector('#home').scrollTop += b.getBoundingClientRect().top - 120; });
     await toggle.tap();
+    await settled(page);
     check(await shown() === 6 && await toggle.evaluate((b) => { const r = b.getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight; }), 'closing should keep the toggle on screen');
+    await page.locator('.home-inner').evaluate((el) => { el.style.paddingBottom = ''; });
+    await toggle.evaluate((b) => { document.querySelector('#home').scrollTop += b.getBoundingClientRect().bottom - innerHeight; });
+    await toggle.press('Enter');
+    check(await page.evaluate(() => document.activeElement.dataset.tool) === 'shadows', 'the keyboard should go to the first new tool');
+    await settled(page);
+    await page.waitForFunction(() => document.activeElement.getBoundingClientRect().bottom <= innerHeight, null, { timeout: 3000 });
+    await toggle.press('Enter');
+    await settled(page);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const [calmPart, calmFull] = [await slideAt(page, 60), full];
+    check(calmPart === calmFull, `no slide with less motion: ${calmPart} of ${calmFull}`);
+    await settled(page);
+    await toggle.tap();
+    await settled(page);
+    check(await shown() === 6, 'closing should work with less motion');
+    await page.emulateMedia({ reducedMotion: null });
     /** Taps Cut-out, checks that the picker opens, and steps through the pop: its smallest, largest and last size, or null without one. */
     const pop = async (p) => {
       await p.evaluate(() => {

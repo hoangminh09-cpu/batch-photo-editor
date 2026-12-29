@@ -18,7 +18,7 @@ import { closeMenu, openMenu } from '../menu.js';
 const { ed } = E;
 
 /* --------------------------------------------------------------- tools */
-/** The first six always show on the home screen, the rest join the same grid after All tools. */
+/** The first six always show on the home screen, the rest slide open below them after All tools. */
 const TOOLS = [
   ['remove', 'Cut-out', 'Remove the background', 'scissors'],
   ['scenes', 'AI backgrounds', 'Put a scene behind it', 'sparkles'],
@@ -56,17 +56,29 @@ function popTool(button) {
 }
 
 let allTools = false;
-const toolsToggle = () => (allTools ? `Fewer tools ${icon('chevronUp', 16)}` : `All tools ${icon('chevronDown', 16)}`);
+const toolsLabel = () => (allTools ? 'Fewer tools' : 'All tools');
 function toggleTools(button, byKeyboard) {
   const home = $('home');
-  const top = button.getBoundingClientRect().top;
+  const tools = button.parentElement;
+  const more = tools.querySelector('.more-tools');
   allTools = !allTools;
-  button.parentElement.classList.toggle('all', allTools);
-  button.innerHTML = toolsToggle();
+  tools.classList.toggle('all', allTools);
+  button.querySelector('span').textContent = toolsLabel();
   // The new tools come before this button, so the keyboard goes back to the first of them.
-  if (allTools && byKeyboard) button.parentElement.querySelector('.home-tool:nth-child(7)').focus();
-  // Closing takes away what is above the button, so keep it where it was pressed.
-  if (!allTools) home.scrollTop += button.getBoundingClientRect().top - top;
+  if (allTools && byKeyboard) more.querySelector('.home-tool').focus({ preventScroll: true });
+  if (tools.classList.contains('moving')) return; // pressed again on the way: the steps below carry on
+  tools.classList.add('moving');
+  requestAnimationFrame(function step() {
+    // Closing takes away what is above the button, so stop it before it slides under the top bar.
+    const hidden = home.getBoundingClientRect().top + 8 - button.getBoundingClientRect().top;
+    if (!allTools && hidden > 0) home.scrollTop -= hidden;
+    if (more.getAnimations().length) {
+      requestAnimationFrame(step);
+      return;
+    }
+    tools.classList.remove('moving');
+    if (allTools) more.querySelector(':focus-visible')?.scrollIntoView({ block: 'nearest', behavior: lessMotion.matches ? 'auto' : 'smooth' });
+  });
 }
 
 /** Creates a design from a photo, then runs the chosen tool on it. */
@@ -235,7 +247,8 @@ async function renderHome() {
         <a class="btn" id="openBatch" href="./batch.html" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
     ${isFirstVisit(designs) ? firstSteps() : ''}
     <h2 class="home-title">Tools</h2>
-    <div class="home-tools${allTools ? ' all' : ''}">${TOOLS.map(toolButton).join('')}<button class="tools-toggle" data-home="tools">${toolsToggle()}</button></div>
+    <div class="home-tools${allTools ? ' all' : ''}">${TOOLS.slice(0, 6).map(toolButton).join('')}<div class="more-tools"><div>${TOOLS.slice(6).map(toolButton).join('')}</div></div>
+      <button class="tools-toggle" data-home="tools"><span>${toolsLabel()}</span> ${icon('chevronDown', 16)}</button></div>
     <h2 class="home-title">Your designs</h2>
     ${designs.length
       ? `<div class="projects-grid">${designs.map((d) => `<article class="project-card"><button class="card-open" data-open="${d.id}" aria-label="Open ${esc(d.name)}"></button><div class="project-thumb">${d.thumb ? `<img src="${d.thumb}" alt="" style="object-fit:contain">` : `<span class="ph">${icon('image', 32)}</span>`}</div>
@@ -336,6 +349,7 @@ async function openFromBatch(projectId, itemId) {
 /* --------------------------------------------------------------- events */
 /** Android back button; false leaves the app. */
 function goBack() {
+  if (closeMenu()) return true;
   if (toolOpen()) cancelTool();
   else if (modalOpen()) closeModal();
   else if (ed.doc) showHome();
@@ -349,7 +363,6 @@ function bind() {
   $('btnHome').onclick = () => (ed.doc ? showHome() : undefined);
   $('btnUndo').onclick = E.undo;
   $('btnRedo').onclick = E.redo;
-  if (closeMenu()) return true;
   $('btnExport').onclick = E.openExport;
   $('btnZoomIn').onclick = () => ed.zoomBy(1.25);
   $('btnZoomOut').onclick = () => ed.zoomBy(0.8);
