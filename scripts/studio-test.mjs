@@ -467,6 +467,40 @@ const scenarios = {
     return page;
   },
 
+  async firstVisit() {
+    const page = await open();
+    const steps = () => page.locator('.first-steps').count();
+    check((await steps()) === 1, 'the first visit should show the steps');
+    const photo = Buffer.from(await page.evaluate(async () => {
+      const { makeDemoFiles } = await import('/scripts/test-photos.js');
+      return [...new Uint8Array(await (await makeDemoFiles(12))[0].arrayBuffer())];
+    }));
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('[data-home="photo"]')]);
+    await chooser.setFiles({ name: 'bottle.png', mimeType: 'image/png', buffer: photo });
+    await page.click('[data-act="onwhite"]');
+    await page.waitForSelector('[data-act="cutout"]');
+    await page.idle();
+    const doc = await page.doc();
+    const [l] = doc.layers;
+    check(l.maskId && doc.bg.color === '#ffffff', 'the photo should be cut out on white');
+    check(Math.abs(l.x - doc.w / 2) < 1 && Math.abs(l.y - doc.h / 2) < 1, `the product should be centred: ${l.x}, ${l.y}`);
+    check(Math.abs(Math.max(l.w / doc.w, l.h / doc.h) - 0.84) < 0.01, 'the product should fill the space inside the padding');
+    await page.click('#btnUndo');
+    await page.waitForSelector('[data-act="onwhite"]');
+    check(!(await page.layer()).maskId, 'one undo should bring the photo back');
+
+    // The steps go once a design exists, and stay away after it is deleted.
+    await page.click('#btnHome');
+    await page.waitForSelector('.project-card');
+    check((await steps()) === 0, 'the steps should go after the first design');
+    await page.click('[data-dmenu]');
+    await page.click('.menu-item.danger');
+    await page.click('#askOk');
+    await page.waitForFunction(() => !document.querySelector('.project-card'));
+    check((await steps()) === 0, 'the steps should not come back');
+    return page;
+  },
+
   async aiService() {
     const page = await open();
     await page.begin('ai', 4);

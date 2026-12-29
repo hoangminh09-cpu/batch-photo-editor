@@ -41,22 +41,28 @@ window.addEventListener('pagehide', () => write(RUNNING, null));
 
 let choice = MODELS[read(CHOICE)] ? read(CHOICE) : isNative ? 'best' : null;
 let asking = null;
+/** Download sizes to mention before the first cut-out; null once a model is chosen or in the apps, which include them. */
+export const firstDownload = () => (choice ? null : [megabytes('small'), megabytes('best')]);
 
 function ask() {
   asking ||= new Promise((done) => {
     const el = document.createElement('dialog');
     el.className = 'modal matte-ask';
+    let picked = false;
     el.innerHTML = `<div class="modal-head"><h2>Choose a cut-out quality</h2></div>
       <div class="modal-body">
         <p>${ranOut ? 'Last time, this device ran out of memory with the best model, so the small one is in use.' : 'This photo needs a model that finds the subject.'} It downloads once, then runs on this device. Your photos are not uploaded.</p>
         <button class="btn primary block" data-m="best">Best: ${megabytes('best')} MB download</button>
         <button class="btn block" data-m="small">Basic: ${megabytes('small')} MB, rougher results</button>
         <p class="hint">On mobile data, you may want to wait for Wi-Fi before choosing Best.</p>
+        <button class="btn ghost block" data-m="">Not now</button>
       </div>`;
     document.body.append(el);
     el.addEventListener('click', (e) => {
       const m = e.target.closest('[data-m]')?.dataset.m;
-      if (!m) return;
+      if (m === undefined) return;
+      if (!m) return el.close();
+      picked = true;
       choice = m;
       write(CHOICE, m);
       ranOut = false;
@@ -65,7 +71,7 @@ function ask() {
     el.addEventListener('close', () => {
       el.remove();
       asking = null;
-      done(!!choice);
+      done(picked);
     });
     el.showModal();
   });
@@ -119,7 +125,7 @@ const request = (message, transfer = []) =>
   });
 
 async function detect(draw) {
-  if (!choice && !(await ask())) throw new Error('No cut-out model chosen. Tap Retry to choose one.');
+  if (!choice && !(await ask())) throw Object.assign(new Error('The cut-out needs a model. Try again when you are ready to download one.'), { declined: true });
   clearTimeout(idle);
   const name = choice;
   const { side } = MODELS[name];
@@ -143,7 +149,7 @@ async function detect(draw) {
     return { alpha, side, model: name };
   } catch (e) {
     stop();
-    if (e.message === 'DOWNLOAD') throw new Error('The cut-out model could not be downloaded. Check your connection, then tap Retry.');
+    if (e.message === 'DOWNLOAD') throw new Error('The cut-out model could not be downloaded. Check your connection, then try again.');
     if (name === 'small') throw new Error('The cut-out model could not run in this browser.');
     console.info('Large cut-out model failed, using the small one:', e.message);
     choice = 'small'; // for this visit only

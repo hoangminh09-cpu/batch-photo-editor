@@ -5,6 +5,7 @@ import { db as batchDb } from '../db.js';
 import { blobToCanvas, preload, storeImage } from './render.js';
 import { newDoc, photoLayer, shapeLayer, textLayer } from './model.js';
 import { SIZES } from '../sizes.js';
+import { firstDownload } from '../matte.js';
 import { copyCanvas } from './fx.js';
 import { placeSubject } from '../imageproc.js';
 import { sdb } from './db.js';
@@ -49,6 +50,8 @@ async function start(tool, files) {
     return true;
   });
   if (!opened) return undefined;
+  // No tool chosen yet, so the panel offers the usual first step.
+  if (tool === 'open' && files.length === 1) ui.starter = ed.sel;
   const photo = () => ed.doc.layers[0];
   const cut = async () => (await E.removeBackground(photo())) && shrink();
   // Leave room around the cut-out for its shadow and the scene.
@@ -170,13 +173,32 @@ async function openDesign(id) {
   return true;
 }
 
+/** Shown until the first design exists, and not again if all designs are deleted later. */
+function firstSteps() {
+  const mb = firstDownload();
+  return `<ol class="first-steps" aria-label="How it works">
+    <li><b>Choose a photo</b><span>A phone picture taken on the floor is fine. For many at once, use Batch edit.</span></li>
+    <li><b>Press Cut out on white</b><span>It removes the background and centres the product.${mb ? ` Unless the backdrop is plain, the first time needs a ${mb[0]} or ${mb[1]} MB download.` : ''}</span></li>
+    <li><b>Export it</b><span>Save the picture and add it to your listing.</span></li></ol>`;
+}
+const STARTED = 're-photoroom.started';
+function isFirstVisit(designs) {
+  try {
+    if (designs.length) localStorage.setItem(STARTED, '1');
+    return !localStorage.getItem(STARTED);
+  } catch {
+    return !designs.length;
+  }
+}
+
 async function renderHome() {
   const designs = (await sdb.all('designs').catch(() => [])).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   $('home').innerHTML = `<div class="home-inner">
-    <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. Nothing is uploaded unless you connect an AI service.</p></div>
+    <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. No account needed, and nothing is uploaded unless you connect an AI service.</p></div>
       <div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
         ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}
         <a class="btn" id="openBatch" href="./batch.html" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
+    ${isFirstVisit(designs) ? firstSteps() : ''}
     <h2 class="home-title">Tools</h2>
     <div class="home-tools">${TOOLS.slice(0, 6).map(toolButton).join('')}</div>
     <details class="all-tools"><summary class="btn">All tools ${icon('chevronDown', 15)}</summary><div class="home-tools">${TOOLS.slice(6).map(toolButton).join('')}</div></details>
@@ -184,7 +206,7 @@ async function renderHome() {
     ${designs.length
       ? `<div class="projects-grid">${designs.map((d) => `<article class="project-card"><button class="card-open" data-open="${d.id}" aria-label="Open ${esc(d.name)}"></button><div class="project-thumb">${d.thumb ? `<img src="${d.thumb}" alt="" style="object-fit:contain">` : `<span class="ph">${icon('image', 32)}</span>`}</div>
         <button class="icon-btn sm pc-menu" data-dmenu="${d.id}" aria-label="Options for ${esc(d.name)}">${icon('more', 15)}</button><div class="project-card-body"><div style="min-width:0"><div class="pc-name">${esc(d.name)}</div><div class="pc-meta">${d.doc.w} × ${d.doc.h} · ${timeAgo(d.updatedAt)}</div></div></div></article>`).join('')}</div>`
-      : '<p class="hint">Designs you make appear here and are saved on this device.</p>'}
+      : '<p class="hint">Each photo you edit is saved here, so you can carry on later. Designs stay on this device only, and clearing this site’s data deletes them.</p>'}
     <p class="projects-foot"><button class="btn ghost sm" data-home="service">AI service settings</button></p></div>`;
 }
 

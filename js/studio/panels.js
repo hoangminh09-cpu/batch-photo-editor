@@ -23,7 +23,7 @@ const MORE = [
   ['templates', 'Templates', 'Ready-made product layouts', 'layout'], ['layers', 'Layers', 'Order, hide and lock', 'layers'], ['brand', 'Brand', 'Your colours, logos and fonts', 'store'],
   ['animate', 'Animate', 'Turn the design into a video', 'play'], ['ai', 'AI studio', 'Models, flat lays, written edits', 'user'],
 ];
-export const ui = { tab: 'edit', open: new Set(['Text', 'Shape', 'Shadow']), bg: 'color', scenes: [], prompt: '', sizeQuery: '', resizeMode: 'fit', aiTool: 'studio-shot', aiPrompt: '', aiResults: [], motion: 'push', seconds: 5 };
+export const ui = { tab: 'edit', open: new Set(['Text', 'Shape', 'Shadow']), bg: 'color', scenes: [], prompt: '', sizeQuery: '', resizeMode: 'fit', aiTool: 'studio-shot', aiPrompt: '', aiResults: [], motion: 'push', seconds: 5, starter: null };
 
 /* --------------------------------------------------------------- brand */
 export const brand = { id: 'main', palettes: [], logos: [], backgrounds: [], texts: [], fonts: [], voice: '' };
@@ -95,6 +95,11 @@ function editPanel() {
   const f = l.fx;
   const out = [];
   if (l.type === 'photo') {
+    if (ui.starter === l.id) {
+      out.push(`<div class="starter">${l.maskId
+        ? '<p>Check the edges. <b>Fix cut-out</b> removes leftovers and brings back missing parts. When it looks right, save it with <b>Export</b>.</p>'
+        : `<button class="btn primary block" data-act="onwhite">${icon('scissors', 16)} Cut out on white</button><p>Removes the background and centres the product on white. Or pick a tool below.</p>`}</div>`);
+    }
     out.push(`<div class="tool-grid">
       ${l.maskId ? act('cutout', 'Fix cut-out', 'brush') : act('removebg', 'Cut-out', 'scissors')}
       ${act('retouch', 'Retouch', 'edit')}${act('crop', 'Crop', 'crop')}${act('aienhance', 'Enhance', 'star')}
@@ -461,6 +466,7 @@ const ACTIONS = {
     menuItem('copystyle', 'Copy style', 'copy'), ...(styleClip ? [menuItem('pastestyle', 'Paste style', 'paste')] : []), menuItem('tobrand', 'Save to brand library', 'store'),
   ]),
   removebg: (l) => E.removeBackground(l),
+  onwhite: (l) => E.cutOutOnWhite(l),
   restorebg: (l) => E.restoreBackground(l),
   cutout: (l) => E.openCutout(l),
   retouch: (l) => E.openRetouch(l),

@@ -1,5 +1,5 @@
 /** The design editor: canvas interaction, history, saving and image operations. Panels are in panels.js. */
-import { computeCutout, releaseCanvas } from '../imageproc.js';
+import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
 import { sdb } from './db.js';
@@ -544,18 +544,29 @@ async function setMask(l, mask) {
 }
 
 /** Cuts out the subject of a photo. Resolves to whether it worked. */
-export async function removeBackground(l = mainSubject(ed.doc)) {
+/** finish(layer) can adjust the cut-out photo within the same undo step. */
+export async function removeBackground(l = mainSubject(ed.doc), finish) {
   if (!l || l.type !== 'photo') return false;
   const res = await busy('Removing background…', async () => {
     const { mask, ok } = await autoMask(l.srcId);
     if (!ok) return false;
     await setMask(l, mask);
+    finish?.(l);
     commit();
     return true;
   });
   if (res === false) toast('No clear background found to remove. Use “Cut out by hand” with “Tap to erase” or the brush.', 'warning', 7000);
   return !!res;
 }
+
+/** The usual listing photo: the product alone, centred on white. Sides the photo cuts off stay at the edge. */
+export const cutOutOnWhite = (l) => removeBackground(l, () => {
+  const c = l.crop || { x: 0, y: 0, w: 1, h: 1 };
+  const box = { x: c.x * l.iw, y: c.y * l.ih, w: c.w * l.iw, h: c.h * l.ih };
+  const at = placeSubject(box, l.iw, l.ih, ed.doc.w, ed.doc.h, { insetPct: 8 });
+  Object.assign(l, { w: box.w * at.s, h: box.h * at.s, x: at.cx, y: at.cy });
+  ed.doc.bg = { type: 'color', color: '#ffffff' };
+});
 
 export async function restoreBackground(l) {
   await setMask(l, null);

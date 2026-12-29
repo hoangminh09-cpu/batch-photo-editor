@@ -141,7 +141,7 @@ export async function busy(label, work, { quiet = false } = {}) {
   } catch (e) {
     if (quiet) throw e;
     console.warn(e);
-    toast(e?.message || 'Something went wrong', 'danger', 6000);
+    toast(e?.message || 'Something went wrong', e?.declined ? 'info' : 'danger', 6000);
     return undefined;
   } finally {
     el.classList.add('hidden');

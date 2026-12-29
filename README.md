@@ -58,7 +58,7 @@ The first photo without a plain backdrop asks which model to download:
 
 | Area | What it does |
 | --- | --- |
-| **Start** | Choose or take a photo, or drag & drop. Tool shortcuts, your saved designs, and *Open copy in photo editor* in a Batch photo's menu. |
+| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. Tool shortcuts, your saved designs, and *Open copy in photo editor* in a Batch photo's menu. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
 | **Photo tools** | Crop, replace, *Improve lighting* for dark photos, *Match background* (tints the photo like its background), and **Enhance** (sharpens, cleans up and enlarges small or blurry photos with AI on the device, with a before / after view). Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
