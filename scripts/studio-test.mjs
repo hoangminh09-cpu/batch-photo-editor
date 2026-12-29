@@ -98,10 +98,6 @@ async function open(options = { viewport: { width: 1366, height: 820 } }) {
     await page.click('#rail [data-tab="more"]');
     return page.click(`[data-goto="${id}"]`);
   };
-  page.enhance = async (label) => {
-    await page.click('[data-act="enhancemenu"]');
-    await page.click(`.menu-item:has-text("${label}")`);
-  };
   page.openGroup = async (g) => {
     const d = page.locator(`[data-group="${g}"]`);
     if (!(await d.evaluate((x) => x.open))) await d.locator('summary').click();
@@ -342,11 +338,16 @@ const scenarios = {
     await page.idle();
     const l = await page.layer();
     check(Math.abs(l.w / l.h - 16 / 9) < 0.02, `crop ratio is ${l.w / l.h}`);
-    await page.enhance('Enlarge 2');
-    await page.idle();
-    check((await page.layer()).iw === 1800, 'enlarge should double the pixels');
-    await page.changes('auto colour', () => page.enhance('Auto colour'), 0.01);
-    await page.changes('relight', () => page.click('[data-act="relight"]'), 0.01);
+    const lit = page.locator('.switch-row input');
+    await page.changes('improve lighting', () => page.click('.switch-row'), 0.01);
+    check((await lit.isChecked()) && (await page.layer()).fx.adjust.light === true, 'the lighting switch should be on');
+    check(!(await page.locator('[data-group="Adjust"] summary .on').count()), 'the switch is not one of the sliders');
+    await page.openGroup('Adjust');
+    await page.click('[data-act="resetadjust"]');
+    check(await lit.isChecked(), 'resetting the sliders should leave the switch alone');
+    await page.shot('lighting');
+    await page.click('.switch-row');
+    await page.changes('match background', () => page.click('[data-act="relight"]'), 0.01);
     return page;
   },
 
@@ -541,7 +542,7 @@ const scenarios = {
     const page = await open();
     const r = await page.evaluate(async () => {
       const { enhancePhoto, enhancedSize } = await import('./js/studio/enhance.js');
-      const { copyCanvas, makeCanvas, upscale } = await import('./js/studio/fx.js');
+      const { copyCanvas, makeCanvas } = await import('./js/studio/fx.js');
       const sharp = makeCanvas(800, 640);
       const x = sharp.getContext('2d');
       x.fillStyle = '#e9e4da';
@@ -582,11 +583,11 @@ const scenarios = {
       const c = px(cut, 320, 320);
       let darkest = 255;
       for (let i = 0; i < c.length; i += 4) if (c[i + 3] > 128) darkest = Math.min(darkest, c[i]);
-      return { ms, ai: err(out), plain: err(copyCanvas(low, 800, 640)), old: err(upscale(low, 2)), range: hi - lo, last: steps.at(-1), corner: c[3], darkest, sizes: [enhancedSize(600, 400), enhancedSize(1536, 2048), enhancedSize(3000, 2000)], url: out.toDataURL() };
+      return { ms, ai: err(out), plain: err(copyCanvas(low, 800, 640)), range: hi - lo, last: steps.at(-1), corner: c[3], darkest, sizes: [enhancedSize(600, 400), enhancedSize(1536, 2048), enhancedSize(3000, 2000)], url: out.toDataURL() };
     });
     if (SHOTS) await writeFile(join(SHOTS, 'enhanced.png'), Buffer.from(r.url.split(',')[1], 'base64'));
-    console.log(`  enhance: error ${r.ai.toFixed(1)}, resampled ${r.plain.toFixed(1)}, old enlarge ${r.old.toFixed(1)}; ${Math.round(r.ms)} ms`);
-    check(r.ai < r.plain * 0.7 && r.ai < r.old * 0.7, 'AI enhance is no better than resampling');
+    console.log(`  enhance: error ${r.ai.toFixed(1)}, resampled ${r.plain.toFixed(1)}; ${Math.round(r.ms)} ms`);
+    check(r.ai < r.plain * 0.7, 'AI enhance is no better than resampling');
     check(r.range < 6, `seams between tiles (${r.range})`);
     check(r.last.done === r.last.total, 'some tiles are missing');
     check(r.corner === 0 && r.darkest > 200, `cut-out: corner ${r.corner}, rim ${r.darkest}`);
@@ -626,7 +627,7 @@ const scenarios = {
     await page.click('[data-act="removebg"]');
     await page.idle();
     const { maskId } = await page.layer();
-    await page.enhance('Clean up with AI');
+    await page.click('[data-act="aienhance"]');
     await page.waitForSelector('.enhance-result:not(.hidden)', { timeout: 90000 });
     await page.locator('#tStrength').fill('50');
     await page.click('#tool [data-t="done"]');
@@ -907,6 +908,7 @@ const scenarios = {
     const want = await page.evaluate(async () => {
       const { store } = window.__rePhotoroom;
       store.setPlacement({ rotation: 20, flipH: true, insetPct: 10 });
+      store.setAdjust({ light: true });
       const item = store.firstSelected;
       item.cutoutBox = { ...item.cutoutBox, x: 0, w: item.cutoutBox.x + item.cutoutBox.w }; // as if cut off on the left
       const { placeSubject } = await import('./js/imageproc.js');
@@ -922,6 +924,7 @@ const scenarios = {
     const d = await page.doc();
     check(d.bg.type === 'gradient' && d.layers[0].maskId && d.layers[1].text === 'From batch', 'the batch photo was not carried over');
     const l = d.layers[0];
+    check(l.fx.adjust.light === true, 'Improve lighting was not carried over');
     const scale = l.w / l.crop.w / l.iw;
     const x = want.w - (want.frame.x + (l.crop.x + l.crop.w / 2) * l.iw * scale);
     const y = want.frame.y + (l.crop.y + l.crop.h / 2) * l.ih * scale;

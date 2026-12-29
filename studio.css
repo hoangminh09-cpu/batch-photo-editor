@@ -103,13 +103,6 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 .tpl > button:first-child { width: 100%; padding: 0; border: 0; background: none; text-align: left; font-size: var(--text-sm); font-weight: 550; }
 .tpl canvas { width: 100%; display: block; border-radius: 3px; background: var(--surface-2); margin-bottom: 5px; }
 .tpl-del { position: absolute; top: 5px; right: 5px; background: #fff; }
-.size-row { width: 100%; display: flex; align-items: center; gap: 10px; border: 0; background: none; padding: 8px 6px; border-radius: var(--radius-sm); text-align: left; font-size: var(--text-md); }
-.size-row:hover { background: var(--surface-2); }
-.size-row.active { background: var(--ink); color: #fff; }
-.size-row i { max-width: 24px; max-height: 22px; min-width: 5px; height: 22px; border: 1.5px solid currentColor; border-radius: 2px; opacity: 0.7; }
-.size-row span { flex: 1; }
-.size-row small { font-size: var(--text-sm); color: var(--muted); font-variant-numeric: tabular-nums; }
-.size-row.active small { color: #d6d6d6; }
 .layer-item { gap: 2px; }
 .layer-item .lname { border: 0; background: none; text-align: left; padding: 4px 6px; font-weight: 550; min-width: 0; }
 .palette { display: grid; grid-template-columns: 1fr auto; align-items: center; margin-bottom: 8px; font-size: var(--text-md); }

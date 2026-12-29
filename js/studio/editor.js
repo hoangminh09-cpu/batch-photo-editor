@@ -3,7 +3,7 @@ import { computeCutout, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
 import { sdb } from './db.js';
-import { alphaBox, autoAdjust, copyCanvas, dropCastShadow, gaussian, inpaint, makeCanvas, meanColor, upscale } from './fx.js';
+import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, makeCanvas, meanColor } from './fx.js';
 import { applyTemplate, fitText, mainSubject, photoLayer, resizeDoc, scaleLayer } from './model.js';
 import {
   blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, layerBitmap, layoutText, loadImage, photoCanvas, preload, renderDoc, storeImage,
@@ -635,25 +635,6 @@ export async function replacePhoto(l, file) {
   });
 }
 
-export async function enhance(l) {
-  await loadImage(l.srcId);
-  Object.assign(l.fx.adjust, autoAdjust(photoCanvas(l)));
-  commit();
-}
-
-export async function upscaleLayer(l, factor) {
-  await busy(`Enlarging ${factor}×…`, async () => {
-    const src = await loadImage(l.srcId);
-    if (Math.max(src.width, src.height) >= 4096) throw new Error('This photo already has the maximum size (4096 px)');
-    const out = upscale(src, factor);
-    l.srcId = await storePhoto(out);
-    Object.assign(l, { iw: out.width, ih: out.height });
-    await refresh();
-    commit();
-    toast(`Now ${out.width} × ${out.height} px`, 'success');
-  });
-}
-
 /** Shifts the subject's colour and brightness towards the background's. */
 export function relight(l) {
   if (l.fx.gain) l.fx.gain = null;
@@ -662,7 +643,7 @@ export function relight(l) {
     drawBackground(c.getContext('2d'), ed.doc, 64 / Math.max(ed.doc.w, ed.doc.h));
     const m = meanColor(c);
     if (!m) {
-      toast('Add a background first: Relight matches the subject to it.', 'info');
+      toast('Add a background first, then this matches the photo to it.', 'info');
       return;
     }
     const lum = Math.max(1, 0.213 * m[0] + 0.715 * m[1] + 0.072 * m[2]);

@@ -221,33 +221,6 @@ export function sharpen(canvas, amount, sigma = 1.2) {
   releaseCanvas(soft);
 }
 
-/** Stretches the tones between the 1st and 99th percentile. Returns adjust values. */
-export function autoAdjust(canvas) {
-  const c = copyCanvas(canvas, Math.min(200, canvas.width), Math.min(200, canvas.height));
-  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
-  const lum = [];
-  let sat = 0;
-  for (let i = 0; i < d.length; i += 4) {
-    if (d[i + 3] < 128) continue;
-    lum.push(0.213 * d[i] + 0.715 * d[i + 1] + 0.072 * d[i + 2]);
-    sat += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
-  }
-  releaseCanvas(c);
-  if (!lum.length) return {};
-  sat /= lum.length;
-  lum.sort((a, b) => a - b);
-  const lo = lum[Math.floor(lum.length * 0.01)];
-  const hi = lum[Math.floor(lum.length * 0.99)];
-  const k = clamp(235 / Math.max(40, hi - lo), 1, 1.35);
-  const mid = lum[lum.length >> 1];
-  return {
-    contrast: Math.round((k - 1) * 100),
-    brightness: Math.round(clamp((125 - mid) / 6, -8, 16)),
-    saturation: Math.round(clamp((70 - sat) / 5, 0, 12)),
-    sharpen: 25,
-  };
-}
-
 export function meanColor(canvas) {
   const c = copyCanvas(canvas, 24, 24);
   const d = c.getContext('2d').getImageData(0, 0, 24, 24).data;
@@ -566,22 +539,6 @@ export async function inpaint(canvas, mask, { workSide = 360 } = {}) {
   octx.drawImage(mctx.canvas, x0, y0);
   releaseCanvas(mctx.canvas);
   return out;
-}
-
-/** 2x / 4x resampling with edge-aware clean-up. Not AI: it cannot invent detail. */
-export function upscale(canvas, factor, maxSide = 4096) {
-  let cur = copyCanvas(canvas);
-  const f = Math.min(factor, maxSide / Math.max(canvas.width, canvas.height));
-  let left = f;
-  while (left > 1.01) {
-    const step = Math.min(2, left);
-    const next = copyCanvas(cur, cur.width * step, cur.height * step);
-    releaseCanvas(cur);
-    sharpen(next, 0.7, 1.4);
-    cur = next;
-    left /= step;
-  }
-  return cur;
 }
 
 export const css = (hex, a = 1) => {

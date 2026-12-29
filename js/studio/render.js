@@ -4,6 +4,7 @@
  * so dragging and video recording stay smooth.
  */
 import { acquireImage, releaseCanvas } from '../imageproc.js';
+import { applyLight, measureLight } from '../light.js';
 import { clamp, uid } from '../util.js';
 import { sdb } from './db.js';
 import { alphaBox, blurCanvas, colorPass, copyCanvas, css, gaussian, makeCanvas, outlineCanvas, perspective, tint } from './fx.js';
@@ -276,6 +277,15 @@ export function photoCanvas(l) {
 const CONTENT = ['type', 'w', 'h', 'srcId', 'maskId', 'crop', 'flipH', 'flipV', 'text', 'font', 'size', 'color', 'bold', 'italic', 'align', 'spacing', 'lineHeight', 'wrapW', 'curve', 'box', 'shape', 'fill', 'fillOn', 'stroke', 'strokeW', 'radius'];
 const EFFECTS = ['adjust', 'filter', 'blur', 'outline', 'persp', 'gain'];
 
+const lights = new WeakMap(); // photo canvas -> gain
+/** Measured on the whole photo, so that cropping it does not change its brightness. */
+function lightFor(l) {
+  const photo = l.type === 'photo' && l.fx.adjust?.light && photoCanvas(l);
+  if (!photo) return 1;
+  if (!lights.has(photo)) lights.set(photo, measureLight(photo, photo.width, photo.height));
+  return lights.get(photo);
+}
+
 /** Rasterises one layer with its own effects. Cached until something it depends on changes. */
 export function layerBitmap(l, scale) {
   const f = l.fx || {};
@@ -307,6 +317,7 @@ export function layerBitmap(l, scale) {
     else drawShape(ctx, l);
   }
   ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (f.adjust?.light) applyLight(canvas, lightFor(l));
   colorPass(canvas, f.adjust, f.filter, f.gain);
   if (radius) blurCanvas(canvas, f.blur.type, radius, f.blur.angle);
   if (f.persp?.h || f.persp?.v) {

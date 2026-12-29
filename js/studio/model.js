@@ -1,28 +1,6 @@
-/** Documents, layers, size presets, templates and styles. Data only: no DOM. */
+/** Documents, layers, templates and styles. Data only: no DOM. */
 import { deepClone, uid } from '../util.js';
 import { layoutText } from './render.js';
-
-/* ---------------------------------------------------------------- sizes */
-const S = (group, list) => list.map(([name, w, h]) => ({ group, name, w, h }));
-export const SIZES = [
-  ...S('Standard', [['Square', 1512, 1512], ['Portrait', 1512, 2016], ['Landscape', 2016, 1512]]),
-  ...S('Social', [
-    ['Instagram Post', 1080, 1080], ['Instagram Post 4:5', 1080, 1350], ['Instagram Story', 1080, 1920], ['Instagram Reel', 1080, 1920],
-    ['TikTok Post', 1080, 1920], ['TikTok Thumbnail', 1080, 1440], ['YouTube Cover', 1280, 720], ['YouTube Channel Art', 2560, 1440],
-    ['Facebook Post', 1200, 628], ['Facebook Cover', 820, 312], ['LinkedIn Banner', 820, 312], ['LinkedIn Profile Picture', 800, 800],
-    ['Pinterest', 735, 1102], ['WhatsApp Sticker', 512, 512], ['LINE', 1040, 1040],
-  ]),
-  ...S('Marketplace', [
-    ['Amazon', 2000, 2000], ['eBay', 1600, 1600], ['Etsy Square', 2048, 2048], ['Etsy Landscape', 2700, 2025], ['Shopify Square', 2048, 2048],
-    ['Shopify Landscape', 2000, 1800], ['Shopify Portrait', 1600, 2000], ['Facebook Marketplace', 1080, 1080], ['Vinted', 800, 600],
-    ['Depop', 1280, 1280], ['Poshmark', 1080, 1080], ['Mercari', 1080, 1080], ['Shopee', 1080, 1080], ['Lazada', 1080, 1080],
-    ['Mercado Libre', 1080, 1080], ['Nuvemshop', 1080, 1080], ['WhatsApp Business', 1080, 1080], ['OLX', 640, 480], ['Kaufland', 2048, 2048],
-    ['Otto Market', 480, 960], ['Zalando', 1800, 2600], ['Rakuten', 700, 700], ['Mercari JP', 720, 720], ['Creema', 600, 600],
-    ['BUYMA', 1000, 1000], ['Qoo10', 800, 800], ['Naver Product', 500, 500], ['Naver Banner', 1920, 400], ['Karrot', 1080, 1080],
-    ['G Market', 1000, 1000], ['11st', 1000, 1000], ['Auction', 1000, 1000], ['SSG', 720, 720], ['Idus', 1500, 1500],
-    ['KakaoTalk Store', 750, 750], ['LINE Shop', 640, 640], ['MOMO', 1000, 1000], ['Shopline Product', 750, 750], ['Shopline Banner', 1500, 2000],
-  ]),
-];
 
 /* --------------------------------------------------------------- layers */
 export const defaultFx = () => ({

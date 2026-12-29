@@ -1,5 +1,6 @@
 import { clamp } from './util.js';
 import { findSubject } from './matte.js';
+import { applyLight, measureLight } from './light.js';
 
 export const MAX_ITEMS = 250;
 export const CONCURRENCY = window.matchMedia('(pointer: coarse)').matches ? 2 : 3;
@@ -887,6 +888,14 @@ export function placeSubject(box, cutW, cutH, outW, outH, placement) {
   return { s, x: x - b.x * s, y: y - b.y * s, cx: x + (b.w * s) / 2, cy: y + (b.h * s) / 2 };
 }
 
+const lightOf = new WeakMap(); // blob -> gain, so previews and exports of a photo always agree
+/** How much "Improve lighting" brightens this photo; 1 when it is off. */
+function lightFor(doc, blob, bmp) {
+  if (!doc.adjust?.light) return 1;
+  if (!lightOf.has(blob)) lightOf.set(blob, measureLight(bmp.src, bmp.width, bmp.height));
+  return lightOf.get(blob);
+}
+
 /**
  * Renders an item to a canvas using its doc.
  * opts: { maxDim, upscale }
@@ -960,6 +969,7 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
     ctx.scale(devScale, devScale);
     drawCover(ctx, srcBmp, outW, outH);
     ctx.restore();
+    applyLight(canvas, lightFor(doc, srcBlob, srcBmp));
   } else {
     // Background fill
     ctx.save();
@@ -1026,7 +1036,14 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
       }
       // Exports that need more pixels than the cut-out has take them from the photo.
       const sharp = !maxDim && fullSizeCutout(srcBmp, cutBmp, dw * devScale);
-      const subject = sharp || cutBmp.src;
+      const gain = lightFor(doc, getBlob(item.cutoutBlobId), cutBmp);
+      let own = sharp; // a canvas of our own, which can be changed
+      if (gain > 1 && !own) {
+        own = makeCanvas(cwCut, chCut);
+        own.getContext('2d').drawImage(cutBmp.src, 0, 0, cwCut, chCut);
+      }
+      if (own) applyLight(own, gain);
+      const subject = own || cutBmp.src;
       const drawFn = () => {
         if (box) {
           const k = sharp ? sharp.width / cwCut : 1;
@@ -1045,13 +1062,23 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
         ctx.scale(-1, 1);
       }
       drawFn();
-      if (sharp) releaseCanvas(sharp);
+      if (own) releaseCanvas(own);
     } else {
       // No cutout: show the source photo fitted into the canvas
       ctx.save();
       const inset = clamp(placement.insetPct ?? 4, 0, 45) / 100;
       ctx.translate(outW * inset, outH * inset);
-      drawContain(ctx, srcBmp, outW * (1 - 2 * inset), outH * (1 - 2 * inset));
+      const [w, h] = [outW * (1 - 2 * inset), outH * (1 - 2 * inset)];
+      const gain = lightFor(doc, srcBlob, srcBmp);
+      if (gain > 1) {
+        const own = makeCanvas(w * devScale, h * devScale);
+        const octx = own.getContext('2d');
+        octx.imageSmoothingQuality = 'high';
+        drawContain(octx, srcBmp, own.width, own.height);
+        applyLight(own, gain);
+        ctx.drawImage(own, 0, 0, w, h);
+        releaseCanvas(own);
+      } else drawContain(ctx, srcBmp, w, h);
       ctx.restore();
     }
     ctx.restore();

@@ -9,6 +9,7 @@ import {
   croppedSideNames,
   ignoresCropped,
 } from './imageproc.js';
+import { sizeList } from './sizes.js';
 import { generateScenes, rememberBackground, loadRecentBackgrounds, dataUrlToBlob } from './ai.js';
 import {
   native,
@@ -788,6 +789,25 @@ function layoutTabHtml(item, doc) {
       ? `Cropped to the product: ${box ? `${box.width} × ${box.height} px` : 'ready when the cut-out is done'}.`
       : `Each photo keeps its own size: ${dims.width} × ${dims.height} px here.`;
   return `<div class="panel-section">
+      <div class="panel-title">${svgIcon('expand', 14)} Resize</div>
+      <div class="seg" style="margin-bottom:10px">
+        <button data-insp="size-original" class="${os.type === 'original' ? 'active' : ''}">Original</button>
+        <button data-insp="size-subject" class="${os.type === 'subjectBox' ? 'active' : ''}">Product only</button>
+        <button data-insp="size-custom" class="${os.type === 'custom' ? 'active' : ''}">Custom</button>
+      </div>
+      ${
+        os.type === 'custom'
+          ? `<div class="input-row">
+              <input class="input" id="outW" type="number" min="64" max="8192" step="1" value="${Math.round(customW)}" aria-label="Output width">
+              <span class="input-suffix">×</span>
+              <input class="input" id="outH" type="number" min="64" max="8192" step="1" value="${Math.round(customH)}" aria-label="Output height">
+              <span class="input-suffix">px</span>
+            </div>`
+          : `<p class="hint" style="margin-top:0">${sizeHint}</p>`
+      }
+      <button class="btn block" data-insp="size-list" style="margin-top:10px">Choose a size ${svgIcon('chevronDown', 15)}</button>
+    </div>
+    <div class="panel-section">
       <div class="panel-title">${svgIcon('layout', 14)} Placement</div>
       <div class="seg" style="margin-bottom:10px">
         <button data-insp="placement-center" class="${isCenter ? 'active' : ''}">Center</button>
@@ -811,24 +831,6 @@ function layoutTabHtml(item, doc) {
         <button class="btn soft sm ${pl.flipH ? 'active-soft' : ''}" data-insp="flip-h" style="flex:1">${svgIcon('flip', 14)} Flip horizontal</button>
         <button class="btn ghost sm" data-insp="reset-placement" style="flex:1">Reset placement</button>
       </div>
-    </div>
-    <div class="panel-section">
-      <div class="panel-title">${svgIcon('expand', 14)} Output size</div>
-      <div class="seg" style="margin-bottom:10px">
-        <button data-insp="size-original" class="${os.type === 'original' ? 'active' : ''}">Original</button>
-        <button data-insp="size-subject" class="${os.type === 'subjectBox' ? 'active' : ''}">Product only</button>
-        <button data-insp="size-custom" class="${os.type === 'custom' ? 'active' : ''}">Custom</button>
-      </div>
-      ${
-        os.type === 'custom'
-          ? `<div class="input-row">
-              <input class="input" id="outW" type="number" min="64" max="8192" step="1" value="${Math.round(customW)}" aria-label="Output width">
-              <span class="input-suffix">×</span>
-              <input class="input" id="outH" type="number" min="64" max="8192" step="1" value="${Math.round(customH)}" aria-label="Output height">
-              <span class="input-suffix">px</span>
-            </div>`
-          : `<p class="hint" style="margin-top:0">${sizeHint}</p>`
-      }
     </div>`;
 }
 
@@ -930,13 +932,14 @@ function adjustTabHtml(doc) {
       <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">
     </div>`;
   return `<div class="panel-section">
+      <label class="switch-row">${svgIcon('sun', 20)}<span><b>Improve lighting</b><small>Brightens dark photos</small></span><input type="checkbox" role="switch" data-insp="light" ${a.light ? 'checked' : ''}></label>
       <div class="panel-title">${svgIcon('sliders', 14)} Adjust</div>
       ${row('adjBrightness', 'Brightness', -100, 100, 1, a.brightness || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
       ${row('adjContrast', 'Contrast', -100, 100, 1, a.contrast || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
       ${row('adjSaturation', 'Saturation', -100, 100, 1, a.saturation || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
       ${row('adjBlur', 'Blur', 0, 20, 0.5, a.blur || 0, (v) => `${v}`)}
       <button class="btn ghost sm" data-insp="reset-adjust" style="width:100%;margin-top:4px">Reset adjustments</button>
-      <p class="hint">Changes the whole picture, background included.</p>
+      <p class="hint">The sliders change the whole picture, background included.</p>
     </div>`;
 }
 
@@ -1376,6 +1379,14 @@ async function handleInspAction(action, btn) {
       renderInspector();
       return;
     }
+    case 'size-list':
+      if (needSel()) openSizeModal();
+      return;
+    case 'light':
+      if (!needSel()) return;
+      store.setAdjust({ light: btn.checked });
+      renderInspector();
+      return;
     case 'reset-adjust':
       if (!needSel()) return;
       store.updateSelectedDocs((doc) => {
@@ -1698,6 +1709,31 @@ function closeOverlay() {
     /* ignore */
   }
   renderSelectionBar();
+}
+
+/** Ready-made sizes for the selected photos. */
+function openSizeModal() {
+  const os = store.firstSelected.doc.outputSize || {};
+  const current = os.type === 'custom' ? [os.width, os.height] : [];
+  const n = store.selection.size;
+  const overlay = openOverlay(`<div class="modal size-modal" role="dialog" aria-modal="true" aria-label="Choose a size">
+      <div class="modal-head"><h2>${n > 1 ? `Resize ${n} photos` : 'Choose a size'}</h2><button class="icon-btn" id="sizeClose" title="Close" aria-label="Close">${svgIcon('close', 18)}</button></div>
+      <div class="size-search"><input class="input" id="sizeSearch" type="search" placeholder="Search sizes" aria-label="Search sizes" autocomplete="off"></div>
+      <div class="modal-body" id="sizeList">${sizeList('', ...current)}</div>
+    </div>`);
+  overlay.querySelector('#sizeClose').onclick = closeOverlay;
+  overlay.querySelector('#sizeSearch').oninput = (e) => {
+    overlay.querySelector('#sizeList').innerHTML = sizeList(e.target.value, ...current);
+  };
+  overlay.querySelector('#sizeList').onclick = (e) => {
+    const row = e.target.closest('[data-size]');
+    if (!row) return;
+    const [width, height] = row.dataset.size.split('x').map(Number);
+    closeOverlay();
+    store.setOutputSize({ type: 'custom', width, height });
+    renderInspector();
+  };
+  if (!isTouch) overlay.querySelector('#sizeSearch').focus();
 }
 
 function openInputModal({ title, label, initial = '', placeholder = '', confirmLabel = 'Save', onSave }) {

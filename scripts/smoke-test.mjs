@@ -566,6 +566,120 @@ const scenarios = {
     return page;
   },
 
+  /** Improve lighting: the tones, only the product, the same in previews and exports, and the switch. */
+  async lighting() {
+    const page = await open(phone);
+    const r = await page.evaluate(async () => {
+      const { measureLight, applyLight } = await import('./js/light.js');
+      const { renderItem, defaultDoc } = await import('./js/imageproc.js');
+      const canvas = (w, h, rects) => {
+        const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
+        const x = c.getContext('2d');
+        for (const [colour, ...rect] of rects) {
+          x.fillStyle = colour;
+          x.fillRect(...rect);
+        }
+        return c;
+      };
+      /** Brightens a picture of equal stripes and returns the new colours. */
+      const tones = (...colours) => {
+        const c = canvas(400, 1200, colours.map((v, i) => [`rgb(${v})`, (i * 400) / colours.length, 0, 400 / colours.length, 1200]));
+        const gain = measureLight(c, 400, 1200);
+        applyLight(c, gain);
+        return { gain, out: colours.map((_, i) => [...c.getContext('2d').getImageData(((i + 0.5) * 400) / colours.length, 1100, 1, 1).data.slice(0, 3)]) };
+      };
+      const ramp = tones(...Array.from({ length: 40 }, (_, i) => Array(3).fill(i * 5)));
+
+      const blob = (c) => new Promise((ok) => c.toBlob(ok));
+      const shapes = [['rgb(20,20,30)', 200, 300, 500, 600], ['rgb(206,207,212)', 300, 400, 200, 200]];
+      const photo = await blob(canvas(900, 1200, [['rgb(120,90,60)', 0, 0, 900, 1200], ...shapes]));
+      const cut = await blob(canvas(900, 1200, shapes));
+      /** Colours of the backdrop, the black and the white part. */
+      const draw = async (light, background, { maxDim, cutout = true } = {}) => {
+        const doc = { ...defaultDoc(), background };
+        doc.placement.type = 'original';
+        doc.placement.insetPct = 0;
+        doc.adjust.light = light;
+        const item = { sourceBlobId: 'photo', cutoutBlobId: cutout ? 'cut' : null, cutoutBox: { x: 200, y: 300, w: 500, h: 600 }, sourceDims: { width: 900, height: 1200 }, doc };
+        const c = await renderItem(item, (id) => (id === 'photo' ? photo : cut), { maxDim });
+        return [[60, 60], [250, 800], [400, 500]].map(([x, y]) => c.getContext('2d').getImageData((x * c.width) / 900, (y * c.height) / 1200, 1, 1).data[0]);
+      };
+      const grey = { type: 'color', color: [200, 200, 200, 1] };
+      return {
+        jersey: tones([19, 20, 32], [23, 23, 36], [205, 3, 34], [206, 207, 219]),
+        bright: tones([30, 30, 30], [252, 252, 252]),
+        black: tones([14, 14, 16], [30, 30, 32], [44, 44, 46]),
+        ramp: ramp.out.map((v) => v[0]),
+        off: await draw(false, grey),
+        on: await draw(true, grey),
+        preview: await draw(true, grey, { maxDim: 400 }),
+        whole: await draw(true, { type: 'original' }),
+        uncut: await draw(true, grey, { cutout: false }),
+      };
+    });
+    const text = JSON.stringify(r);
+    const [black, , red, white] = r.jersey.out;
+    // Photoroom takes this jersey's black to about 22, its red to 244 and its white to 236.
+    check(black[0] <= 28 && red[0] >= 228 && white[0] >= 232 && white[0] < 253, `jersey tones: ${text}`);
+    check(r.bright.gain === 1 && r.bright.out[0][0] === 30, `a bright photo should not change: ${text}`);
+    check(r.black.out[1][0] <= 38, `a black product should stay black: ${text}`);
+    check(r.ramp.every((v, i) => !i || v > r.ramp[i - 1]), `tones should keep their order: ${text}`);
+    check(r.off.join() === '200,20,206', `off should change nothing: ${text}`);
+    check(r.on[0] === 200 && r.on[2] > 230, `only the product should change: ${text}`);
+    check(r.on.every((v, i) => Math.abs(v - r.preview[i]) <= 1), `preview and export should match: ${text}`);
+    check(r.whole[0] > 125 && r.whole[2] > 225, `a photo with its own background should change as a whole: ${text}`);
+    check(r.uncut[2] > 225, `a photo without a cut-out should change too: ${text}`);
+
+    await importDemo(page);
+    await page.locator('.tile').first().tap();
+    await page.tap('[data-tabbar="edit"]');
+    await page.tap('[data-tab="adjust"]');
+    const lights = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => !!i.doc.adjust.light));
+    const box = page.locator('[data-insp="light"]');
+    await page.locator('.switch-row').tap();
+    check((await box.isChecked()) && (await lights())[0], 'the switch should turn on');
+    check((await page.inputValue('#adjBrightness')) === '0', 'the sliders should not move');
+    await page.waitForTimeout(400);
+    await page.shot('15-lighting');
+    await page.noOverflow('adjust tab');
+    await page.evaluate(() => window.__rePhotoroom.goBack());
+    await page.tap('[data-tabbar="apply-all"]');
+    check((await lights()).every(Boolean), 'Apply to all should copy the switch');
+    await page.tap('#btnUndo');
+    await page.tap('#btnUndo');
+    check(!(await lights()).some(Boolean), 'undo should turn it off again');
+    return page;
+  },
+
+  /** Batch shares the photo editor's list of sizes. */
+  async resize() {
+    const page = await open(phone);
+    await importDemo(page);
+    await page.tap('[data-tabbar="select"]');
+    for (const i of [0, 1]) await page.locator('.tile').nth(i).tap();
+    await page.tap('[data-tabbar="edit"]');
+    await page.tap('[data-tab="layout"]');
+    await page.shot('16-resize');
+    await page.tap('[data-insp="size-list"]');
+    check((await page.locator('.size-row').count()) === 57, `expected 57 sizes, got ${await page.locator('.size-row').count()}`);
+    await page.shot('17-sizes');
+    await page.noOverflow('size list');
+    await page.fill('#sizeSearch', 'amaz');
+    check((await page.locator('.size-row').count()) === 1, 'the search should narrow the list');
+    await page.tap('.size-row');
+    check(!(await page.locator('.modal').count()), 'choosing a size should close the list');
+    const sizes = await page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().slice(0, 3).map(({ doc: { outputSize: o } }) => (o.type === 'custom' ? `${o.width}x${o.height}` : o.type)));
+    check(sizes.join() === '2000x2000,2000x2000,original', `sizes: ${sizes}`);
+    check((await page.inputValue('#outW')) === '2000', 'the chosen size should show under Custom');
+    await page.tap('[data-insp="size-list"]');
+    check((await page.locator('.size-row.active').innerText()).startsWith('Amazon'), 'the current size should be marked');
+    await page.evaluate(() => window.__rePhotoroom.goBack());
+    check(!(await page.locator('.modal').count()), 'back should close the list');
+    await page.tap('[data-insp="size-original"]');
+    check(await page.evaluate(() => window.__rePhotoroom.store.firstSelected.doc.outputSize.type === 'original'), 'Original should still work');
+    return page;
+  },
+
   /** The uploadable site in WebKit, the engine behind every iPhone browser. */
   async iphone() {
     if (!existsSync(webkit.executablePath())) return console.log('  iphone skipped: WebKit is not installed');

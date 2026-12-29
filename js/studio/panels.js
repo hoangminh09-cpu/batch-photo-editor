@@ -3,7 +3,8 @@ import { computeCutout } from '../imageproc.js';
 import { clamp, deepClone, uid } from '../util.js';
 import { dataUrlToBlob, generateScenes, loadRecentBackgrounds, rememberBackground } from '../ai.js';
 import { isTouch, saveFiles } from '../platform.js';
-import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, SCENE_PROMPTS, SIZES, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
+import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, SCENE_PROMPTS, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
+import { sizeList } from '../sizes.js';
 import { FONTS, SHAPES, blobToCanvas, canvasBlob, dropCaches, drawDoc, layerBitmap, loadImage, photoCanvas, renderDoc, storeImage } from './render.js';
 import { FILTERS, copyCanvas, extractPalette } from './fx.js';
 import { DEFAULTS, checkUrl, editImage, generateImages, getService, setService } from './ai-service.js';
@@ -77,6 +78,7 @@ const choice = (path, options, fallback) => {
   return `<div class="seg wrap" role="group">${options.map(([id, label]) => `<button data-set="${path}" data-v="${esc(JSON.stringify(id))}" class="${v === id ? 'active' : ''}" aria-pressed="${v === id}">${label}</button>`).join('')}</div>`;
 };
 const check = (label, path) => `<label class="check"><input type="checkbox" data-p="${path}" ${read(path) ? 'checked' : ''}><span>${label}</span></label>`;
+const toggle = (label, hint, path, ic) => `<label class="switch-row">${icon(ic, 20)}<span><b>${label}</b><small>${hint}</small></span><input type="checkbox" role="switch" data-p="${path}" ${read(path) ? 'checked' : ''}></label>`;
 const act = (id, label, ic, extra = '') => `<button class="tool-btn ${extra}" data-act="${id}">${icon(ic, 18)}<span>${label}</span></button>`;
 const group = (title, body, mark = false) =>
   `<details class="group" data-group="${title}" ${ui.open.has(title) ? 'open' : ''}><summary>${title}${mark ? '<i class="on" title="In use"></i>' : ''}${icon('chevronDown', 15)}</summary><div class="group-body">${body}</div></details>`;
@@ -95,9 +97,10 @@ function editPanel() {
   if (l.type === 'photo') {
     out.push(`<div class="tool-grid">
       ${l.maskId ? act('cutout', 'Fix cut-out', 'brush') : act('removebg', 'Cut-out', 'scissors')}
-      ${act('retouch', 'Retouch', 'edit')}${act('crop', 'Crop', 'crop')}${act('enhancemenu', 'Enhance', 'star')}
-      ${act('relight', f.gain ? 'Relight: on' : 'Relight', 'sun', f.gain ? 'hot' : '')}${act('replace', 'Replace', 'image')}</div>
-      <div class="under-tools">${l.maskId ? '<button class="btn ghost sm" data-act="restorebg">Restore background</button>' : '<button class="btn ghost sm" data-act="cutout">Cut out by hand</button>'}</div>`);
+      ${act('retouch', 'Retouch', 'edit')}${act('crop', 'Crop', 'crop')}${act('aienhance', 'Enhance', 'star')}
+      ${act('relight', 'Match background', 'palette', f.gain ? 'hot' : '')}${act('replace', 'Replace', 'image')}</div>
+      <div class="under-tools">${l.maskId ? '<button class="btn ghost sm" data-act="restorebg">Restore background</button>' : '<button class="btn ghost sm" data-act="cutout">Cut out by hand</button>'}</div>
+      ${toggle('Improve lighting', 'Brightens dark photos', 'L.fx.adjust.light', 'sun')}`);
   }
   if (l.type === 'text') {
     const fonts = [...Object.keys(FONTS), ...brand.fonts.map((x) => x.name)];
@@ -123,7 +126,7 @@ function editPanel() {
     ${s.type === 'none' ? '' : color('Colour', 'L.fx.shadow.color')}`, s.type !== 'none'));
   const a = 'L.fx.adjust.';
   out.push(group('Adjust', [['Brightness', 'brightness'], ['Contrast', 'contrast'], ['Highlights', 'highlights'], ['Shadows', 'shadows'], ['Saturation', 'saturation'], ['Warmth', 'warmth'], ['Hue', 'hue']]
-    .map(([n, k]) => slide(n, a + k, -100, 100)).join('') + slide('Sharpen', a + 'sharpen', 0, 100) + '<button class="btn sm" data-act="resetadjust">Reset</button>', Object.values(f.adjust).some(Boolean)));
+    .map(([n, k]) => slide(n, a + k, -100, 100)).join('') + slide('Sharpen', a + 'sharpen', 0, 100) + '<button class="btn sm" data-act="resetadjust">Reset</button>', Object.entries(f.adjust).some(([k, v]) => v && k !== 'light')));
   out.push(group('Filter', `${choice('L.fx.filter.name', FILTERS.map((n) => [n, cap(n)]))}${f.filter.name === 'none' ? '' : slide('Strength', 'L.fx.filter.amount', 0, 100, 1, 100)}`, f.filter.name !== 'none'));
   out.push(group('Blur', `${choice('L.fx.blur.type', [['gaussian', 'Gaussian'], ['bokeh', 'Bokeh'], ['disc', 'Disc'], ['box', 'Box'], ['motion', 'Motion'], ['pixelate', 'Pixelate']])}${slide('Amount', 'L.fx.blur.amount', 0, 100)}${f.blur.type === 'motion' ? slide('Angle', 'L.fx.blur.angle', -90, 90) : ''}`, f.blur.amount > 0));
   out.push(group('Outline', `${check('Show outline', 'L.fx.outline.on')}${f.outline.on ? slide('Width', 'L.fx.outline.width', 1, 100) + slide('Blur', 'L.fx.outline.blur', 0, 100) + color('Colour', 'L.fx.outline.color') : ''}`, f.outline.on));
@@ -251,8 +254,6 @@ async function drawTemplatePreviews() {
 /* -------------------------------------------------------------- resize */
 function resizePanel() {
   const { w, h } = ed.doc;
-  const q = ui.sizeQuery.trim().toLowerCase();
-  const list = SIZES.filter((s) => !q || `${s.name} ${s.w}x${s.h} ${s.w}×${s.h} ${s.group}`.toLowerCase().includes(q));
   const expand = E.canExpand();
   const modes = [['fit', 'Fit'], ['fill', 'Fill'], ...(expand ? [['expand', 'Expand']] : [])];
   if (!expand && ui.resizeMode === 'expand') ui.resizeMode = 'fit';
@@ -263,14 +264,8 @@ function resizePanel() {
     <p class="hint">${{ fit: 'Everything stays visible.', fill: 'Zooms in until the new size is covered.', expand: 'Continues the picture into the new space, copying its own textures.' }[ui.resizeMode]}</p>
     ${expand ? `<button class="btn block" data-act="expandall">${icon('expand', 15)} Expand on all sides</button>` : ''}
     <input class="input" id="sizeSearch" type="search" placeholder="Search sizes" value="${esc(ui.sizeQuery)}" aria-label="Search sizes" style="margin:14px 0 6px">
-    <div id="sizeList">${sizeList(list)}</div>`;
+    <div id="sizeList">${sizeList(ui.sizeQuery, w, h)}</div>`;
 }
-const sizeList = (list) => list.length
-  ? ['Standard', 'Social', 'Marketplace'].map((g) => {
-      const rows = list.filter((s) => s.group === g);
-      return rows.length ? `<div class="panel-title" style="margin-top:12px">${g}</div>${rows.map((s) => `<button class="size-row ${s.w === ed.doc.w && s.h === ed.doc.h ? 'active' : ''}" data-size="${s.w}x${s.h}"><i style="aspect-ratio:${s.w}/${s.h}"></i><span>${s.name}</span><small>${s.w} × ${s.h}</small></button>`).join('')}` : '';
-    }).join('')
-  : '<p class="hint">No sizes found. Try a platform name or “1080”.</p>';
 
 async function applySize(w, h, zoomOut) {
   w = clamp(Math.round(w), 16, 4096);
@@ -462,10 +457,6 @@ async function runAction(id, button) {
 const menuItem = (id, label, ic) => ({ label, icon: ic, action: () => runAction(id).catch(fail) });
 
 const ACTIONS = {
-  enhancemenu: (l, b) => openMenu(b, [
-    menuItem('aienhance', 'Clean up with AI', 'sparkles'), menuItem('enhance', 'Auto colour', 'sliders'),
-    menuItem('up2', 'Enlarge 2×, no new detail', 'expand'), menuItem('up4', 'Enlarge 4×, no new detail', 'expand'),
-  ]),
   stylemenu: (l, b) => openMenu(b, [
     menuItem('copystyle', 'Copy style', 'copy'), ...(styleClip ? [menuItem('pastestyle', 'Paste style', 'paste')] : []), menuItem('tobrand', 'Save to brand library', 'store'),
   ]),
@@ -479,10 +470,7 @@ const ACTIONS = {
     const [f] = await pickFiles();
     if (f) await E.replacePhoto(l, f);
   },
-  enhance: (l) => E.enhance(l),
   relight: (l) => E.relight(l),
-  up2: (l) => E.upscaleLayer(l, 2),
-  up4: (l) => E.upscaleLayer(l, 4),
   duplicate: () => E.duplicate(),
   delete: () => E.removeSelected(),
   copystyle(l) {
@@ -501,7 +489,7 @@ const ACTIONS = {
     return saveToBrand('logos', { name: l.name, blobId: await storeImage(c) });
   },
   resetadjust(l) {
-    l.fx.adjust = defaultFx().adjust;
+    l.fx.adjust = { ...defaultFx().adjust, light: l.fx.adjust.light }; // that switch is not in this group
     E.commit();
   },
   autowidth(l) {
@@ -752,8 +740,7 @@ export function bindPanels() {
     const t = e.target;
     if (t.id === 'sizeSearch') {
       ui.sizeQuery = t.value;
-      const q = t.value.trim().toLowerCase();
-      $('sizeList').innerHTML = sizeList(SIZES.filter((s) => `${s.name} ${s.w}x${s.h} ${s.group}`.toLowerCase().includes(q)));
+      $('sizeList').innerHTML = sizeList(t.value, ed.doc.w, ed.doc.h);
     } else if (t.id === 'scenePrompt') ui.prompt = t.value;
     else if (t.id === 'aiPrompt') ui.aiPrompt = t.value;
     else if (t.id === 'secs') {

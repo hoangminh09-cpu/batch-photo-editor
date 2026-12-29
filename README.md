@@ -22,8 +22,8 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
 | **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Use any background as the default for new imports. |
 | **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
-| **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation, flip, and output size (per-photo original, subject bounding box, or fixed custom W×H). |
-| **Adjust & shadow** | Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. |
+| **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation and flip. **Resize** keeps each photo's own size, crops to the product, or sets a size you type or pick from the list of 57. |
+| **Adjust & shadow** | *Improve lighting* brightens dark photos: each is measured on its own, and only the product changes. Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. |
 | **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
 | **Apply to all** | Copy the look (background, placement, output size, shadow, adjustments, layers) from one image to every other image — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. |
 | **Selection** | Click, Ctrl/Cmd-click to toggle, Shift-click for range, Ctrl+A for all, a whole section from its menu, duplicate (Ctrl+D), delete, rename, quick look. On phones, tap **Select** or long-press a photo; the bottom bar then changes to Edit, Fix cut-out, Apply to all and More. |
@@ -50,7 +50,7 @@ The first photo without a plain backdrop asks which model to download:
 
 **Tap to erase / restore** uses SlimSAM-77 (14 MB, Apache-2.0), downloaded at the first tap. It looks at the photo once (several seconds), then each tap takes under a second. `scripts/slim-picker.py` shows how its memory was cut from 2.5 GB to about 0.23 GB. If it cannot run, taps select by colour.
 
-**Enhance → Clean up with AI** in the photo editor uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
+**Enhance** in the photo editor uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
 
 ---
 
@@ -61,12 +61,12 @@ The first photo without a plain backdrop asks which model to download:
 | **Start** | Choose or take a photo, or drag & drop. Tool shortcuts, your saved designs, and *Open copy in photo editor* in a Batch photo's menu. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
-| **Photo tools** | Crop, replace, relight, and **Enhance**: *Clean up with AI* (sharpens, cleans up and enlarges small or blurry photos on the device, with a before / after view), auto colour and instant enlarge 2× / 4×. Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
+| **Photo tools** | Crop, replace, *Improve lighting* for dark photos, *Match background* (tints the photo like its background), and **Enhance** (sharpens, cleans up and enlarges small or blurry photos with AI on the device, with a before / after view). Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
 | **Shadows** | Soft, hard, floating and 2D, with direction, spread, hardness and colour. |
 | **Background** | Colours, gradients, own images, and scenes painted offline from a prompt. |
 | **Add** | Photos, shapes, stickers, text styles, curved text, text backgrounds. |
 | **Templates** (in *More*) | 15 templates, and you can save your own. |
-| **Resize** | 58 marketplace and social sizes; fit, fill, or expand the photo's backdrop. |
+| **Resize** | 57 marketplace and social sizes; fit, fill, or expand the photo's backdrop. |
 | **Brand** (in *More*) | Colour palettes, logos and saved backgrounds. |
 | **Collage and video** | Photo collages; seven motions exported as MP4 or WebM, whichever the browser can record. |
 | **Editing** | Layers (hide, lock, reorder), pinch / drag / rotate, undo, autosave, export to PNG / JPG / WebP, share and copy. |
@@ -249,6 +249,8 @@ re-photoroom/
     ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
     ├── merge.js        Combines edits made to one batch in two tabs
     ├── imageproc.js    Canvas pipeline: cut-out, render composite, presets, layer defaults
+    ├── light.js        Improve lighting
+    ├── sizes.js        Ready-made sizes, for Batch and the photo editor
     ├── matte*.js       On-device cut-out model: choice, download, worker
     ├── fix-cutout.js   Opens the cut-out editor from Batch
     ├── model-loader.js   Downloads and starts models, for the workers
@@ -262,7 +264,7 @@ re-photoroom/
         ├── editor.js   Canvas interaction, undo, saving, photo operations, export
         ├── panels.js, ui.js   Side panels and shared controls
         ├── tools.js    Full-screen cut-out, retouch and crop
-        ├── model.js    Layers, sizes, templates, text styles
+        ├── model.js    Layers, templates, text styles
         ├── render.js   Draws a design: shadows, text, shapes, effects
         ├── fx.js, inpaint-worker.js   Pixel effects and retouch fill
         ├── enhance.js, enhance-worker.js   AI clean-up
@@ -282,7 +284,7 @@ item = {
     background: { type: 'transparent' | 'color' | 'gradient' | 'image' | 'original', ... },
     placement:  { type: 'center' | 'original', insetPct, ignoreCropped, mode: 'fit' | 'fill', rotation, flipH },
     outputSize: { type: 'original' | 'subjectBox' | 'custom', width?, height? },
-    adjust:     { brightness, contrast, saturation, blur },
+    adjust:     { light, brightness, contrast, saturation, blur },
     shadow:     { type, intensity, blur, dx, dy },
     layers:     [ { type: 'text' | 'shape' | 'image', x, y, rot, opacity, ... } ],
   },
@@ -317,7 +319,7 @@ Point it at your own backend / image-generation API, return the same shape, and 
 - **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
 - **The photo editor removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Fix cut-out* to erase the rest.
 - **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.
-- **Clean up with AI redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo. Large photos are reduced to 0.8 megapixels for the model, so it helps sharp ones little.
+- **Enhance redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo. Large photos are reduced to 0.8 megapixels for the model, so it helps sharp ones little.
 - **Larger sizes in Batch export are resampled,** not AI super-resolution; the export dialog says so.
 - **Data lives in this browser only.** Clearing site data removes projects; there is no cloud sync or account.
 
