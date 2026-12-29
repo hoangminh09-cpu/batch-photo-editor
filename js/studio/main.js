@@ -174,9 +174,9 @@ async function openDesign(id) {
 async function renderHome() {
   const designs = (await sdb.all('designs').catch(() => [])).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   $('home').innerHTML = `<div class="home-inner">
-    <section class="home-hero"><h1>What are you making today?</h1><p>Edit product photos right here. Nothing is uploaded unless you connect an AI service.</p>
-      <div class="dropzone"><h2>${isTouch ? 'Start with a photo' : 'Drop a photo here'}</h2><div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
-        ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}<button class="btn accent" data-home="demo">Try a demo product</button></div></div></section>
+    <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, place it on a new background. Nothing is uploaded unless you connect an AI service.</p></div>
+      <div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
+        ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}<button class="btn" data-home="demo">Try a demo product</button></div></div></section>
     <h2 class="home-title">Tools</h2>
     <div class="home-tools"><a class="home-tool" href="./index.html"><i>${icon('batch', 20)}</i><b>Batch</b><span>Edit up to 250 photos at once</span></a>
       ${TOOLS.map(([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></button>`).join('')}</div>

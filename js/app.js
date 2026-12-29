@@ -5,6 +5,7 @@ import {
   defaultTextLayer,
   defaultShapeLayer,
   renderItem,
+  subjectBoxSize,
 } from './imageproc.js';
 import { generateScenes, rememberBackground, loadRecentBackgrounds, dataUrlToBlob } from './ai.js';
 import { makeDemoFiles } from './demo.js';
@@ -67,12 +68,12 @@ let aiState = { prompt: '', loading: false, candidates: [] };
 const aiBlobById = new Map();
 
 const TABS = [
-  ['background', 'Background'],
-  ['layout', 'Layout'],
-  ['adjust', 'Adjust'],
-  ['shadow', 'Shadow'],
-  ['layers', 'Layers'],
-  ['ai', 'AI'],
+  ['background', 'Background', 'palette'],
+  ['layout', 'Layout', 'layout'],
+  ['adjust', 'Adjust', 'sliders'],
+  ['shadow', 'Shadow', 'shadow'],
+  ['layers', 'Layers', 'layers'],
+  ['ai', 'AI', 'sparkles'],
 ];
 
 /* ============================================================ Toasts */
@@ -272,11 +273,11 @@ function tileHtml(item, index) {
       <div class="tile-placeholder">${svgIcon('image', 34)}</div>
       <canvas class="tile-preview"></canvas>
       <div class="tile-spinner"><span class="spinner"></span><span>Cutting out…</span></div>
-      <span class="tile-index">${String(index).padStart(2, '0')}</span>
       <button class="tile-check" data-action="tile-check" title="Select" aria-label="Select ${escapeHtml(item.name)}">${svgIcon('check', 13)}</button>
       <div class="tile-error">${svgIcon('image', 24)}<span class="tile-err-text"></span><button class="btn sm" data-action="tile-retry">${svgIcon('retry', 13)} Retry</button></div>
     </div>
     <div class="tile-meta">
+      <span class="tile-index">${String(index).padStart(2, '0')}</span>
       <span class="tile-name" title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</span>
       <button class="tile-menu-btn" data-action="tile-more" title="More actions" aria-label="More actions for ${escapeHtml(item.name)}">${svgIcon('more', 16)}</button>
     </div>
@@ -651,7 +652,7 @@ function buildInspector() {
       <button class="icon-btn only-narrow" data-insp="close-inspector" title="Close panel">${svgIcon('close', 18)}</button>
     </div>
     <div class="insp-tabs" role="tablist">
-      ${TABS.map(([k, l]) => `<button class="insp-tab ${activeTab === k ? 'active' : ''}" data-tab="${k}" role="tab" aria-selected="${activeTab === k}">${l}</button>`).join('')}
+      ${TABS.map(([k, l, ic]) => `<button class="insp-tab ${activeTab === k ? 'active' : ''}" data-tab="${k}" role="tab" aria-selected="${activeTab === k}">${svgIcon(ic, 18)}<span>${l}</span></button>`).join('')}
     </div>
     <div class="insp-body" id="inspBody"></div>`;
   renderInspBody();
@@ -740,9 +741,10 @@ function layoutTabHtml(item, doc) {
   const rot = pl.rotation || 0;
   const customW = os.type === 'custom' ? os.width : dims.width;
   const customH = os.type === 'custom' ? os.height : dims.height;
+  const box = item.cutoutBox && item.sourceDims ? subjectBoxSize(item) : null;
   const sizeHint =
     os.type === 'subjectBox'
-      ? `Crops the canvas to the subject's bounding box (${item.cutoutBox ? `${Math.round(item.cutoutBox.w)} × ${Math.round(item.cutoutBox.h)} px` : 'available after the cut-out finishes'}).`
+      ? `Crops the canvas to the subject's bounding box (${item.cutoutBox && item.sourceDims ? `${box.width} × ${box.height} px` : 'available after the cut-out finishes'}).`
       : `Keeps each photo's own pixel size (${dims.width} × ${dims.height} px for this image).`;
   return `<div class="panel-section">
       <div class="panel-title">${svgIcon('layout', 14)} Placement</div>
@@ -1130,9 +1132,9 @@ function aiTabHtml() {
       <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
         ${chips.map((c) => `<button class="btn ghost sm chip" data-insp="ai-chip" data-value="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}
       </div>
-      <button class="btn accent block" data-insp="ai-generate" ${aiState.loading ? 'disabled' : ''}>${
+      <button class="btn primary block" data-insp="ai-generate" ${aiState.loading ? 'disabled' : ''}>${
         aiState.loading
-          ? '<span class="spinner spinner-dark" style="width:14px;height:14px;border-width:2px"></span> Generating…'
+          ? '<span class="spinner" style="width:14px;height:14px;border-width:2px"></span> Generating…'
           : `${svgIcon('sparkles', 15)} Generate 2 backgrounds`
       }</button>
       ${
@@ -1823,7 +1825,7 @@ function openExportModal({ sectionId = null } = {}) {
   const fmtOpts = [
     ['auto', 'Auto (PNG if transparent, else JPG)'],
     ['png', 'PNG (keeps transparency)'],
-    ['jpg', 'JPG'],
+    ['jpg', 'JPG (transparent areas turn white)'],
     ['webp', 'WebP'],
   ];
   const upOpts = [
@@ -2354,6 +2356,16 @@ function bindEvents() {
   store.addEventListener('change', onStoreChange);
   store.addEventListener('saving', () => setSaveState('saving'));
   store.addEventListener('saved', () => setSaveState('saved'));
+  store.addEventListener('removed', async () => {
+    closeEditor();
+    closeOverlay();
+    await store.loadProjects();
+    if (!store.project) {
+      view = 'projects';
+      applyView();
+    }
+    toast('This batch was deleted in another tab.', 'warning', 5000);
+  });
   store.addEventListener('notice', (e) => {
     noticeCount++;
     const d = e.detail || {};
@@ -2420,6 +2432,7 @@ function bindEvents() {
   native?.onBack(goBack);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) store.flush();
+    else store.pullChanges();
   });
 
   /* ---- hidden file inputs */
@@ -2472,7 +2485,7 @@ function bindEvents() {
   elGrid.addEventListener('click', onGridClick);
   elGrid.addEventListener('keydown', (e) => {
     const tile = e.target.closest('.tile');
-    if (!tile) return;
+    if (!tile || e.target !== tile) return; // buttons inside a tile handle their own keys
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
       const id = tile.dataset.id;
@@ -2646,6 +2659,7 @@ async function init() {
   updateTopbar();
   setSaveState('saved');
 
+  await store.claimTab({ onlyTab: !!native }); // the mobile apps have no tabs
   await store.loadProjects();
   const params = new URLSearchParams(window.location.search);
   const pid = params.get('projectId');

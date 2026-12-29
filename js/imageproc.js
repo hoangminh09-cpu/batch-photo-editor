@@ -4,6 +4,8 @@ import { findSubject } from './matte.js';
 export const MAX_ITEMS = 250;
 export const CONCURRENCY = window.matchMedia('(pointer: coarse)').matches ? 2 : 3;
 export const MAX_EXPORT_SIDE = 4096;
+/** Cut-outs are made and stored at this size. Exports use them as a mask on the full photo. */
+const CUTOUT_SIDE = 1400;
 
 export const BG_PRESETS = [
   { id: 'transparent', group: 'essentials', label: 'Transparent', bg: { type: 'color', color: [0, 0, 0, 0] }, swatch: 'checker' },
@@ -249,7 +251,7 @@ function drawContain(ctx, bmp, w, h) {
  * ok is false when there is nothing sensible to remove, such as a close-up that
  * fills the frame. Callers then keep the whole photo.
  */
-export function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } = {}) {
+export function computeCutout(sourceBlob, { maxSide = CUTOUT_SIDE, ai = 'auto' } = {}) {
   return cutOut(sourceBlob, maxSide, async (img, canvas) => {
     const plain = ai === 'always' ? null : plainBackdropMask(img);
     if (plain || ai === 'never') return { alpha: plain, method: 'plain' };
@@ -262,7 +264,7 @@ export function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } = {}) 
  * For close-ups the model cannot read: removes what looks like the background of
  * other photos from the same shoot. refs: [{ source, cutout }] blobs.
  */
-export async function cutoutLikeOthers(sourceBlob, refs, { maxSide = 1400 } = {}) {
+export async function cutoutLikeOthers(sourceBlob, refs, { maxSide = CUTOUT_SIDE } = {}) {
   const likely = await learnBackground(refs);
   return cutOut(sourceBlob, maxSide, async (img, canvas) => {
     const alpha = backgroundAtEdges(canvas, likely);
@@ -765,6 +767,27 @@ function drawOverlayLayer(ctx, layer, outW, outH, getBlob, bitmaps) {
   ctx.restore();
 }
 
+/** The photo itself with the cut-out as its mask, or null if the cut-out already has enough pixels for this width. */
+function fullSizeCutout(photo, cutout, width) {
+  const most = Math.min(1, MAX_EXPORT_SIDE / Math.max(photo.width, photo.height));
+  const w = Math.min(Math.ceil(width), Math.round(photo.width * most));
+  if (w <= cutout.width) return null;
+  const canvas = makeCanvas(w, (w * photo.height) / photo.width);
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(photo.src, 0, 0, canvas.width, canvas.height);
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.drawImage(cutout.src, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/** Pixel size of a "Subject box" export at 1x. */
+export function subjectBoxSize({ cutoutBox: b, sourceDims: d }) {
+  const up = Math.max(1, Math.max(d.width, d.height) / CUTOUT_SIDE);
+  const cap = Math.min(1, MAX_EXPORT_SIDE / (Math.max(b.w, b.h) * up));
+  return { width: Math.round(b.w * up * cap), height: Math.round(b.h * up * cap) };
+}
+
 /**
  * Renders an item to a canvas using its doc.
  * opts: { maxDim, upscale }
@@ -815,8 +838,9 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
     outW = Math.round(os.width);
     outH = Math.round(os.height);
   } else if (os.type === 'subjectBox' && item.cutoutBox && cutBmp) {
-    outW = item.cutoutBox.w;
-    outH = item.cutoutBox.h;
+    // The box is measured on the cut-out, which can be smaller than the photo.
+    outW = Math.round((item.cutoutBox.w * srcW) / cutBmp.width);
+    outH = Math.round((item.cutoutBox.h * srcW) / cutBmp.width);
   }
 
   let scale = upscale;
@@ -887,27 +911,29 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
       // Rotation / flip about the subject's centre
       const rot = placement.rotation || 0;
       const flipH = !!placement.flipH;
-      let drawFn;
-      if (os.type === 'subjectBox' && item.cutoutBox) {
-        const b = item.cutoutBox;
-        drawFn = () => ctx.drawImage(cutBmp.src, b.x, b.y, b.w, b.h, 0, 0, outW, outH);
-        // box crop is already centred
-      } else if (placement.type === 'original' && outW === srcW && outH === srcH) {
-        drawFn = () => ctx.drawImage(cutBmp.src, 0, 0, outW, outH);
-      } else if (placement.type === 'original') {
-        const s = placement.mode === 'fill' ? Math.max(outW / cwCut, outH / chCut) : Math.min(outW / cwCut, outH / chCut);
-        const dw = cwCut * s;
-        const dh = chCut * s;
-        drawFn = () => ctx.drawImage(cutBmp.src, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
-      } else {
-        const inset = clamp(placement.insetPct ?? 4, 0, 45) / 100;
+      const box = os.type === 'subjectBox' && item.cutoutBox;
+      // Size of the whole photo frame on the canvas
+      let dw = outW;
+      let dh = outH;
+      if (box) {
+        dw = (outW * cwCut) / box.w;
+      } else if (placement.type !== 'original' || outW !== srcW || outH !== srcH) {
+        const inset = placement.type === 'original' ? 0 : clamp(placement.insetPct ?? 4, 0, 45) / 100;
         const availW = outW * (1 - 2 * inset);
         const availH = outH * (1 - 2 * inset);
         const s = placement.mode === 'fill' ? Math.max(availW / cwCut, availH / chCut) : Math.min(availW / cwCut, availH / chCut);
-        const dw = cwCut * s;
-        const dh = chCut * s;
-        drawFn = () => ctx.drawImage(cutBmp.src, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+        dw = cwCut * s;
+        dh = chCut * s;
       }
+      // Exports that need more pixels than the cut-out has take them from the photo.
+      const sharp = !maxDim && fullSizeCutout(srcBmp, cutBmp, dw * devScale);
+      const subject = sharp || cutBmp.src;
+      const drawFn = () => {
+        if (box) {
+          const k = sharp ? sharp.width / cwCut : 1;
+          ctx.drawImage(subject, box.x * k, box.y * k, box.w * k, box.h * k, 0, 0, outW, outH);
+        } else ctx.drawImage(subject, (outW - dw) / 2, (outH - dh) / 2, dw, dh);
+      };
       if (rot || flipH) {
         ctx.translate(outW / 2, outH / 2);
         ctx.rotate((rot * Math.PI) / 180);
@@ -915,6 +941,7 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
         ctx.translate(-outW / 2, -outH / 2);
       }
       drawFn();
+      if (sharp) releaseCanvas(sharp);
     } else {
       // No cutout: show the source photo fitted into the canvas
       ctx.save();
@@ -968,6 +995,17 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
 }
 
 export function canvasToBlob(canvas, mime = 'image/png', quality = 0.92) {
+  if (mime === 'image/jpeg') {
+    // JPEG has no transparency: without this, see-through areas turn black.
+    const ctx = canvas.getContext('2d');
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
   return new Promise((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Canvas encoding failed'))), mime, quality);
   });

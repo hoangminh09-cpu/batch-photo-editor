@@ -215,7 +215,7 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 
 ### Notes for GitHub Pages
 
-- No build step, external CDNs or fonts. `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
+- No build step and nothing loaded from other sites. The Archivo font is bundled in `fonts/` (SIL Open Font License). `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
 - All links are relative (`./styles.css`, `./js/app.js`, …), so the app works under `https://<user>.github.io/<repo>/` as well as a custom domain.
 - The app writes only to browser-local storage (IndexedDB + a little `localStorage`), so each visitor has their own private projects.
 - The `?projectId=` deep link is a query string on `index.html`, so no SPA 404 fallback is needed.
@@ -233,12 +233,14 @@ re-photoroom/
 ├── native/bridge.js    Native features for the mobile apps
 ├── capacitor.config.json, android/, ios/   Native app projects
 ├── scripts/            Web build, icons, browser test
+├── fonts/              Archivo, with its licence
 ├── models/             Cut-out models and ONNX Runtime Web, with licences
 ├── .nojekyll           Tells GitHub Pages to serve files untouched
 ├── README.md
 └── js/
     ├── app.js          UI controller: grid, inspector tabs, modals, export, import, drag & drop
     ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
+    ├── merge.js        Combines edits made to one batch in two tabs
     ├── imageproc.js    Canvas pipeline: cut-out, render composite, presets, layer defaults
     ├── matte*.js       On-device cut-out model: choice, download, worker
     ├── ai.js           Offline procedural background generator (+ swap point for a real API)

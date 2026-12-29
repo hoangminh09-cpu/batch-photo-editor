@@ -36,12 +36,32 @@ function reqResult(req) {
   });
 }
 
+/** Ids of every image these projects use. */
+const blobIdsIn = (projects) => new Set(JSON.stringify(projects.map((p) => p.state)).match(/blob_[a-z0-9]+/gi));
+
 export const db = {
-  async putProject(record) {
+  /**
+   * Reads and writes a project in one transaction, so two tabs cannot overwrite
+   * each other. change(old) returns the new record, or null to write nothing.
+   */
+  async updateProject(id, change) {
     const conn = await openDB();
     const tx = conn.transaction('projects', 'readwrite');
-    tx.objectStore('projects').put(record);
-    await txDone(tx);
+    const done = txDone(tx);
+    const store = tx.objectStore('projects');
+    let failure = null;
+    store.get(id).onsuccess = (e) => {
+      try {
+        const record = change(e.target.result || null);
+        if (record) store.put(record);
+      } catch (err) {
+        failure = err;
+        tx.abort();
+      }
+    };
+    await done.catch((e) => {
+      throw failure || e;
+    });
   },
 
   async getProject(id) {
@@ -57,10 +77,32 @@ export const db = {
     return (all || []).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   },
 
+  /** Deletes a project and the images no other project uses. */
   async deleteProject(id) {
     const conn = await openDB();
-    const tx = conn.transaction('projects', 'readwrite');
-    tx.objectStore('projects').delete(id);
+    const tx = conn.transaction(['projects', 'blobs'], 'readwrite');
+    tx.objectStore('projects').getAll().onsuccess = (e) => {
+      const all = e.target.result;
+      const used = blobIdsIn(all.filter((p) => p.id !== id));
+      for (const blobId of blobIdsIn(all.filter((p) => p.id === id))) {
+        if (!used.has(blobId)) tx.objectStore('blobs').delete(blobId);
+      }
+      tx.objectStore('projects').delete(id);
+    };
+    await txDone(tx);
+  },
+
+  /** Deletes images no project uses. Only safe while no tab is editing: undo steps are not stored. */
+  async deleteUnusedBlobs() {
+    const conn = await openDB();
+    const tx = conn.transaction(['projects', 'blobs'], 'readwrite');
+    tx.objectStore('projects').getAll().onsuccess = (e) => {
+      const used = blobIdsIn(e.target.result);
+      const blobs = tx.objectStore('blobs');
+      blobs.getAllKeys().onsuccess = (k) => {
+        for (const blobId of k.target.result) if (/^blob_/.test(blobId) && !used.has(blobId)) blobs.delete(blobId);
+      };
+    };
     await txDone(tx);
   },
 
@@ -85,13 +127,6 @@ export const db = {
     const rec = await reqResult(tx.objectStore('blobs').get(id));
     if (rec?.buffer) return new Blob([rec.buffer], { type: rec.type });
     return rec?.blob || null;
-  },
-
-  async deleteBlob(id) {
-    const conn = await openDB();
-    const tx = conn.transaction('blobs', 'readwrite');
-    tx.objectStore('blobs').delete(id);
-    await txDone(tx);
   },
 
   async storageEstimate() {

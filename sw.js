@@ -1,8 +1,9 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v4';
+const CACHE = 're-photoroom-v5';
 const SHELL = [
-  './', './studio.html', './styles.css', './studio.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
-  ...['ai', 'app', 'db', 'demo', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
+  './', './studio.html', './styles.css', './studio.css', './manifest.webmanifest', './icons/icon-192.png', './icons/contact-sheet.webp', './models/ort.wasm.bundle.min.js',
+  ...['latin', 'latin-ext', 'vietnamese'].map((n) => `./fonts/archivo-${n}.woff2`),
+  ...['ai', 'app', 'db', 'demo', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'merge', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
   ...['ai-service', 'db', 'editor', 'fx', 'inpaint-worker', 'main', 'model', 'panels', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
 ];
 

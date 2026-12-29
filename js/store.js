@@ -15,6 +15,7 @@ import {
   releaseCanvas,
 } from './imageproc.js';
 import { createZip, uniqueNames } from './zip.js';
+import { mergeProject, same } from './merge.js';
 
 export class CancelError extends Error {
   constructor() {
@@ -28,6 +29,15 @@ function cloneProject(p) {
   delete copy.thumbnail;
   return copy;
 }
+
+/** What the background cut-out writes to a photo. Undo must not take these results away. */
+const CUTOUT_FIELDS = ['status', 'error', 'sourceDims', 'cutoutBlobId', 'cutoutBox', 'cutoutOk', 'cutoutCoverage', 'cutoutMethod'];
+function takeCutout(item, from) {
+  for (const k of CUTOUT_FIELDS) item[k] = deepClone(from[k]);
+  delete item.recut;
+}
+
+const TAB_LOCK = 're-photoroom-batch';
 
 function sanitizeFileName(name, fallback = 'image') {
   const s = String(name || '')
@@ -63,11 +73,15 @@ export class BatchStore extends EventTarget {
     this._txSnapshot = null;
     this._queue = [];
     this._active = 0;
+    this._jobs = new Set(); // ids of photos whose cut-out is queued or running
+    this._saved = new Map(); // project id -> { rev, state, thumbnail } as last read or written
+    this._tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(TAB_LOCK);
+    if (this._tabs) this._tabs.onmessage = (e) => e.data === this.project?.id && this.pullChanges();
     this._keptWhole = []; // ids of photos in which the model found no subject
     this._thumbTimer = null;
     this.getBlob = (id) => this.blobs.get(id) || null;
     this.scheduleSave = debounce(async () => {
-      if (!this.project) return;
+      if (!this.project || this._txSnapshot) return; // endTx saves
       this.dispatchEvent(new CustomEvent('saving'));
       await this.persist();
     }, 500);
@@ -133,23 +147,143 @@ export class BatchStore extends EventTarget {
   }
 
   // ------------------------------------------------------------- persistence
+  /**
+   * Marks this tab as open, for as long as it lives. If no other tab is open, images no
+   * project uses are deleted first; otherwise another tab's undo steps may need them.
+   * Only call this while no project is open. onlyTab: the app cannot have several tabs.
+   */
+  async claimTab({ onlyTab = this._onlyTab } = {}) {
+    this._onlyTab = onlyTab;
+    const cleanUp = () => db.deleteUnusedBlobs().catch((e) => console.warn('clean-up failed', e));
+    if (!navigator.locks) return onlyTab ? cleanUp() : undefined;
+    this._freeTab?.();
+    await this._tabHeld;
+    await navigator.locks.request(TAB_LOCK, { ifAvailable: true }, (lock) => lock && cleanUp()).catch(() => {});
+    await new Promise((claimed) => {
+      this._tabHeld = navigator.locks
+        .request(TAB_LOCK, { mode: 'shared' }, () => {
+          claimed();
+          return new Promise((free) => (this._freeTab = free));
+        })
+        .catch(claimed);
+    });
+  }
+
+  /** True if the open project differs from the version last read or written. */
+  _isChanged(p) {
+    const saved = this._saved.get(p.id);
+    if (!saved) return true;
+    const { updatedAt: _, ...now } = cloneProject(p);
+    const { updatedAt: __, ...then } = saved.state;
+    return !same(now, then) || (p.thumbnail || null) !== saved.thumbnail;
+  }
+
   async persist() {
-    if (!this.project) return;
-    this.touch();
-    const rec = {
-      id: this.project.id,
-      name: this.project.name,
-      createdAt: this.project.createdAt,
-      updatedAt: this.project.updatedAt,
-      thumbnail: this.project.thumbnail || null,
-      state: cloneProject(this.project),
-    };
+    const p = this.project;
+    if (!p) return;
+    const before = this._saved.get(p.id);
+    let written = null;
+    let gone = false;
     try {
-      await db.putProject(rec);
-      this.dispatchEvent(new CustomEvent('saved', { detail: { id: rec.id } }));
+      if (this._isChanged(p)) {
+        await db.updateProject(p.id, (old) => {
+          const saved = this._saved.get(p.id);
+          if (saved && !old) {
+            gone = true; // deleted in another tab: saving would bring it back without its photos
+            return null;
+          }
+          p.updatedAt = new Date().toISOString();
+          if (saved && old.rev !== saved.rev) this._mergeIn(p, old);
+          written = { rev: uid('rev'), state: cloneProject(p), thumbnail: p.thumbnail || null };
+          this._saved.set(p.id, written);
+          return { id: p.id, name: p.name, createdAt: p.createdAt, updatedAt: p.updatedAt, ...written };
+        });
+      }
+      if (gone) return this._deletedElsewhere(p.id);
+      if (written) this._tabs?.postMessage(p.id);
+      this.dispatchEvent(new CustomEvent('saved', { detail: { id: p.id } }));
     } catch (e) {
+      if (written && this._saved.get(p.id) === written) {
+        if (before) this._saved.set(p.id, before);
+        else this._saved.delete(p.id);
+      }
       console.warn('persist failed', e);
     }
+  }
+
+  /** Adds what another tab saved to project p, in place. */
+  _mergeIn(p, rec) {
+    const theirs = deepClone(rec.state);
+    this._settle(theirs);
+    const { state, thumbnail } = this._saved.get(p.id);
+    const merged = this._isChanged(p) ? mergeProject(state, cloneProject(p), theirs) : theirs;
+    this._settle(merged);
+    Object.assign(p, merged, { thumbnail: (p.thumbnail || null) === thumbnail ? rec.thumbnail : p.thumbnail });
+    if (p !== this.project) return;
+    this.past = []; // older steps would undo the other tab's edits as well
+    this.future = [];
+    this._dropMissing();
+    this._loadBlobs(p).then(() => {
+      if (p === this.project) this.emit({ structure: true, selection: true, panel: true, history: true });
+    });
+  }
+
+  /** Another tab saved the open project, or this tab came back into view. */
+  async pullChanges() {
+    const p = this.project;
+    if (!p || this._txSnapshot) return; // saving merges too
+    let rec;
+    try {
+      rec = await db.getProject(p.id);
+    } catch {
+      return;
+    }
+    const saved = this._saved.get(p.id);
+    if (p !== this.project || !saved) return;
+    if (!rec) return this._deletedElsewhere(p.id);
+    if (rec.rev === saved.rev || this._txSnapshot) return;
+    const edited = this._isChanged(p);
+    this._mergeIn(p, rec);
+    const state = edited ? deepClone(rec.state) : cloneProject(p);
+    if (edited) this._settle(state);
+    this._saved.set(p.id, { rev: rec.rev, state, thumbnail: rec.thumbnail || null });
+    if (edited) this.scheduleSave();
+  }
+
+  _deletedElsewhere(id) {
+    this._saved.delete(id);
+    if (this.project?.id !== id) return;
+    this.closeProject({ save: false });
+    this.dispatchEvent(new CustomEvent('removed'));
+  }
+
+  /** Only photos with a running cut-out may stay "processing"; the rest were interrupted. */
+  _settle(state) {
+    for (const item of Object.values(state.items || {})) {
+      if (item.status === 'ready') continue;
+      if (this._jobs.has(item.id)) item.status = 'processing';
+      else if (item.status === 'processing') item.status = item.cutoutBlobId ? 'ready' : 'failed';
+    }
+  }
+
+  /** Loads the images a project uses that are not in memory yet. */
+  async _loadBlobs(project) {
+    const ids = [project.defaultBackground?.blobId];
+    for (const item of Object.values(project.items || {})) {
+      ids.push(item.sourceBlobId, item.cutoutBlobId, item.doc?.background?.blobId, ...(item.doc?.layers || []).map((l) => l.blobId));
+    }
+    await Promise.all(
+      [...new Set(ids)].filter((id) => id && !this.blobs.has(id)).map(async (id) => {
+        const blob = await db.getBlob(id);
+        if (blob) this.blobs.set(id, blob);
+      }),
+    );
+  }
+
+  /** Forgets selected photos and layers that no longer exist. */
+  _dropMissing() {
+    for (const id of [...this.selection]) if (!this.project.items[id]) this.selection.delete(id);
+    if (this.activeLayerId && !this.activeLayer) this.activeLayerId = null;
   }
 
   async loadProjects() {
@@ -183,7 +317,7 @@ export class BatchStore extends EventTarget {
       // JPEG has no transparency: without this, see-through areas turn black.
       const ctx = canvas.getContext('2d');
       ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = '#f1f2f4';
+      ctx.fillStyle = '#f3f3f3';
       ctx.fillRect(0, 0, canvas.width, canvas.height);
       this.project.thumbnail = canvas.toDataURL('image/jpeg', 0.72);
       this.scheduleSave();
@@ -237,26 +371,9 @@ export class BatchStore extends EventTarget {
     this.future = [];
     this._txSnapshot = null;
     this.blobs = new Map();
-
-    const ids = new Set();
-    for (const item of Object.values(this.project.items || {})) {
-      if (item.sourceBlobId) ids.add(item.sourceBlobId);
-      if (item.cutoutBlobId) ids.add(item.cutoutBlobId);
-      for (const layer of item.doc?.layers || []) if (layer.blobId) ids.add(layer.blobId);
-      const bg = item.doc?.background;
-      if (bg?.blobId) ids.add(bg.blobId);
-    }
-    await Promise.all(
-      [...ids].map(async (bid) => {
-        const blob = await db.getBlob(bid);
-        if (blob) this.blobs.set(bid, blob);
-      }),
-    );
-
-    // Any items left in "processing" were interrupted; let the user retry.
-    for (const item of Object.values(this.project.items || {})) {
-      if (item.status === 'processing') item.status = item.cutoutBlobId ? 'ready' : 'failed';
-    }
+    this._settle(this.project); // interrupted cut-outs can be retried by the user
+    this._saved.set(id, { rev: rec.rev, state: cloneProject(this.project), thumbnail: this.project.thumbnail });
+    await this._loadBlobs(this.project);
 
     this._syncUrl();
     this.emit({ structure: true, selection: true, panel: true, history: true });
@@ -269,10 +386,16 @@ export class BatchStore extends EventTarget {
       // Clear the open project first so a pending/scheduled save cannot recreate it.
       this.closeProject({ save: false });
     }
+    this._saved.delete(id);
     try {
       await db.deleteProject(id);
-    } catch {
-      /* ignore */
+      this._tabs?.postMessage(id);
+      if (!this.project) {
+        this.blobs = new Map();
+        await this.claimTab(); // also clears photos that were removed from the batch earlier
+      }
+    } catch (e) {
+      console.warn('delete failed', e);
     }
     await this.loadProjects();
     this.emit({ structure: true });
@@ -293,12 +416,15 @@ export class BatchStore extends EventTarget {
     const next = String(name || '').trim();
     if (!next) return;
     try {
-      const rec = await db.getProject(id);
-      if (!rec) return;
-      rec.name = next;
-      rec.state.name = next;
-      rec.updatedAt = new Date().toISOString();
-      await db.putProject(rec);
+      await db.updateProject(id, (rec) => {
+        if (!rec) return null;
+        rec.name = next;
+        rec.state.name = next;
+        rec.updatedAt = new Date().toISOString();
+        rec.rev = uid('rev');
+        return rec;
+      });
+      this._tabs?.postMessage(id);
     } catch {
       /* ignore */
     }
@@ -388,17 +514,35 @@ export class BatchStore extends EventTarget {
   }
 
   _restore(snap) {
-    const thumb = this.project.thumbnail;
+    const { thumbnail, items } = this.project;
     this.project = deepClone(snap);
-    this.project.thumbnail = thumb;
-    for (const id of [...this.selection]) if (!this.project.items[id]) this.selection.delete(id);
-    if (this.activeLayerId) {
-      const item = this.firstSelected;
-      if (!item || !(item.doc.layers || []).some((l) => l.id === this.activeLayerId)) this.activeLayerId = null;
-    }
+    this.project.thumbnail = thumbnail;
+    this._dropMissing();
+    this._resumeCutouts(items);
     this.emit({ structure: true, selection: true, panel: true, history: true });
     this.scheduleSave();
     this.scheduleThumbnail();
+  }
+
+  /**
+   * The project was replaced by an older or newer copy of itself. Cut-outs run in the
+   * background, outside undo: keep the ones that finished since that copy was made
+   * (before: the photos until now), and start those that nothing is working on.
+   */
+  _resumeCutouts(before = {}) {
+    for (const item of Object.values(this.project.items)) {
+      const now = before[item.id];
+      if (item.status === 'ready') {
+        // Close-ups get theirs after the photo was already marked ready.
+        if (!item.cutoutOk && now?.status === 'ready' && now.cutoutMethod === 'colour') takeCutout(item, now);
+      } else if (this._jobs.has(item.id)) {
+        item.status = 'processing';
+      } else if (now && now.status !== 'processing' && !(item.recut && now.cutoutBlobId === item.cutoutBlobId)) {
+        takeCutout(item, now);
+      } else if (item.status === 'processing') {
+        this._startCutout(item.id, item.recut ? 'always' : 'auto');
+      }
+    }
   }
 
   // -------------------------------------------------------------- import flow
@@ -411,7 +555,7 @@ export class BatchStore extends EventTarget {
     if (!entries.length) return { added: 0, skipped: raw.length };
 
     if (!this.project) await this.createProject();
-    const project = this.project;
+    const projectId = this.project.id;
 
     const existing = this.itemCount;
     const room = MAX_ITEMS - existing;
@@ -435,7 +579,8 @@ export class BatchStore extends EventTarget {
       /* ignore */
     }
 
-    const projectId = project.id;
+    const project = this.project;
+    if (project?.id !== projectId) return { added: 0, skipped: raw.length }; // closed in the meantime
     this.pushHistory();
 
     const created = [];
@@ -484,10 +629,15 @@ export class BatchStore extends EventTarget {
     this.emit({ structure: true, history: true });
     this.scheduleSave();
 
-    for (const item of created) {
-      this._enqueue(() => this._processItem(projectId, item.id));
-    }
+    for (const item of created) this._startCutout(item.id);
     return { added: created.length, skipped: raw.length - created.length };
+  }
+
+  _startCutout(itemId, ai = 'auto') {
+    if (this._jobs.has(itemId)) return;
+    const pid = this.project.id;
+    this._jobs.add(itemId);
+    this._enqueue(() => this._processItem(pid, itemId, ai).finally(() => this._jobs.delete(itemId)));
   }
 
   _enqueue(job) {
@@ -522,9 +672,10 @@ export class BatchStore extends EventTarget {
       const srcBlob = this.blobs.get(item.sourceBlobId);
       if (!srcBlob) throw new Error('missing source image');
       const res = await computeCutout(srcBlob, { ai });
+      this._jobs.delete(itemId);
       if (!this.project || this.project.id !== projectId) return;
       const live = this.project.items[itemId];
-      if (!live) return;
+      if (live?.status !== 'processing') return; // undone in the meantime
       live.sourceDims = { width: res.srcWidth, height: res.srcHeight };
       if (res.ok) {
         this._setCutout(live, res);
@@ -539,14 +690,16 @@ export class BatchStore extends EventTarget {
       }
       live.status = 'ready';
       live.error = null;
+      delete live.recut;
       this.emit({ ids: [itemId] });
       this.scheduleSave();
       this.scheduleThumbnail();
     } catch (e) {
       if (!this.project || this.project.id !== projectId) return;
       const live = this.project.items[itemId];
-      if (!live) return;
+      if (live?.status !== 'processing') return;
       live.status = 'failed';
+      delete live.recut;
       const heic = /hei[cf]/i.test(this.blobs.get(live.sourceBlobId)?.type || '');
       live.error = heic ? 'This device cannot open HEIC photos. Convert it to JPG first.' : e?.message || 'Processing failed';
       this.emit({ ids: [itemId] });
@@ -602,8 +755,7 @@ export class BatchStore extends EventTarget {
     item.status = 'processing';
     item.error = null;
     this.emit({ ids: [itemId] });
-    const pid = this.project.id;
-    this._enqueue(() => this._processItem(pid, itemId));
+    this._startCutout(itemId);
   }
 
   /** Cuts the photos out again with the on-device model. One undo step. */
@@ -614,10 +766,10 @@ export class BatchStore extends EventTarget {
     for (const item of items) {
       item.status = 'processing';
       item.error = null;
+      item.recut = true;
     }
     this.emit({ ids: items.map((i) => i.id), history: true });
-    const pid = this.project.id;
-    for (const { id } of items) this._enqueue(() => this._processItem(pid, id, 'always'));
+    for (const { id } of items) this._startCutout(id, 'always');
     return items.length;
   }
 
@@ -708,6 +860,7 @@ export class BatchStore extends EventTarget {
     } else {
       this.project.sections[this.project.sections.length - 1].itemIds.push(copy.id);
     }
+    if (copy.status === 'processing') this._startCutout(copy.id, copy.recut ? 'always' : 'auto');
     this.touch();
     this.emit({ structure: true, history: true });
     this.scheduleSave();

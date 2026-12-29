@@ -15,12 +15,16 @@
   <body>
     <div id="app">
       <header class="topbar">
-        <div class="brand" id="brandBtn" title="Batch projects">
+        <button class="brand" id="brandBtn" title="All batch projects" aria-label="All batch projects">
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg>
           </span>
-          <span class="brand-text">re:Photoroom <span style="font-weight:500;color:var(--muted)">Batch</span></span>
-        </div>
+          <span class="brand-text">re:Photoroom</span>
+        </button>
+        <nav class="mode-switch" aria-label="Editor">
+          <span aria-current="page">Batch</span>
+          <a href="./studio.html" title="Edit single photos: retouch, templates, resize, video">Studio</a>
+        </nav>
 
         <div class="project-title-wrap" id="projectTitleWrap">
           <input id="projectName" class="project-name" type="text" maxlength="80" placeholder="Batch name" aria-label="Batch name" autocomplete="off" spellcheck="false" />
@@ -29,13 +33,12 @@
         </div>
 
         <div class="topbar-actions">
-          <a class="btn ghost" href="./studio.html" title="Edit single photos: retouch, templates, resize, video">Studio</a>
           <button id="btnUndo" class="icon-btn" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
           <button id="btnRedo" class="icon-btn" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
           <span class="divider"></span>
           <button id="btnImport" class="btn" title="Add images to this batch"></button>
           <button id="btnProjects" class="btn ghost" title="All batch projects"><span class="btn-label-wide">Projects</span></button>
-          <button id="btnExport" class="btn primary" title="Export images as ZIP"></button>
+          <button id="btnExport" class="btn accent" title="Export images as ZIP"></button>
         </div>
       </header>
 
@@ -48,37 +51,27 @@
         <section class="workspace" aria-label="Batch workspace">
           <div class="grid-scroll" id="gridScroll">
             <div id="emptyState" class="empty-state hidden">
-              <span class="empty-eyebrow">Batch editor · runs entirely on your device</span>
-              <h1>Edit up to <em>250 images</em> at once</h1>
-              <p class="lead">Add product photos, get automatic cut-outs on every image, style one, apply that look to the whole batch, then export everything as a ZIP.</p>
               <div class="dropzone" id="dropzone">
-                <div class="dropzone-icon" aria-hidden="true">
-                  <svg viewBox="0 0 24 24" width="30" height="30" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/></svg>
-                </div>
-                <h2><span class="only-mouse">Drag and drop images or a folder</span><span class="only-touch">Add your product photos</span></h2>
-                <p class="sub">PNG, JPG, WebP, AVIF, GIF or BMP · nothing is uploaded to a server</p>
-                <div class="dropzone-actions">
-                  <button class="btn primary" id="emptyImportImages">Import images</button>
-                  <button class="btn hidden" id="emptyCamera">Take a photo</button>
-                  <button class="btn" id="emptyImportFolder">Import folder</button>
-                  <button class="btn accent" id="emptyDemo">Try 12 demo images</button>
-                </div>
-              </div>
-              <div class="feature-row">
-                <div class="feature-card">
-                  <strong><span class="ficon">1</span> Auto cut-out</strong>
-                  <span>Each upload is processed in a 3-at-a-time queue; the subject is separated from plain studio backgrounds automatically.</span>
-                </div>
-                <div class="feature-card">
-                  <strong><span class="ficon">2</span> Style once, apply to all</strong>
-                  <span>Backgrounds, placement, shadows, text and shapes live on layers. Copy the look to the whole batch in one undoable step.</span>
-                </div>
-                <div class="feature-card">
-                  <strong><span class="ficon">3</span> Export everything</strong>
-                  <span>Pick PNG, JPG, WebP or auto format, optional 2–4× upscale, then get every image at once.</span>
+                <div class="dropzone-inner">
+                  <div>
+                    <h1>Edit up to 250 images at once</h1>
+                    <p class="lead"><span class="only-mouse">Drop in a folder of product photos.</span><span class="only-touch">Add your product photos.</span> Each one is cut out for you. Style one, apply that look to the rest, then export the whole set.</p>
+                    <div class="dropzone-actions">
+                      <button class="btn primary" id="emptyImportImages">Import images</button>
+                      <button class="btn hidden" id="emptyCamera">Take a photo</button>
+                      <button class="btn" id="emptyImportFolder">Import folder</button>
+                      <button class="btn" id="emptyDemo">Try 12 demo images</button>
+                    </div>
+                    <p class="sub">PNG, JPG, WebP, AVIF, GIF or BMP. Nothing is uploaded to a server.</p>
+                  </div>
+                  <img class="dropzone-sheet" src="./icons/contact-sheet.webp" width="1168" height="774" alt="" />
                 </div>
               </div>
-              <p class="hint" style="margin-top:18px">Projects save automatically on this device — reopen them from <b>Projects</b> at any time.</p>
+              <ol class="steps">
+                <li><i>1</i><b>Cut out</b><span>The product is separated from its background as each photo comes in.</span></li>
+                <li><i>2</i><b>Style one, apply to all</b><span>Set the background, layout, shadow and text once. One undo reverts it.</span></li>
+                <li><i>3</i><b>Export the set</b><span>PNG, JPG or WebP, up to 4× larger. Batches save on this device, under Projects.</span></li>
+              </ol>
             </div>
             <div id="grid" class="grid hidden"></div>
           </div>

@@ -192,6 +192,9 @@ const scenarios = {
     await importDemo(page);
     check(!(await page.isVisible('#tabbar')), 'desktop should not show the tab bar');
     check(await page.isVisible('#btnExport'), 'desktop should keep its export button');
+    await page.locator('.tile-menu-btn').first().press('Enter');
+    check(await page.isVisible('.menu'), 'a tile menu should open from the keyboard');
+    await page.keyboard.press('Escape');
     await page.click('.tile');
     await page.click('[data-preset="black"]');
     await page.waitForTimeout(400);
@@ -279,6 +282,167 @@ const scenarios = {
     console.log(`  8 x 12 MP photos: peak ${(stats.peak / 1e6).toFixed(0)} MP decoded, ${(stats.pixels / 1e6).toFixed(0)} MP after`);
     check(stats.ok, 'large photos were not cut out correctly');
     check(stats.pixels <= stats.budget, 'image cache is over budget');
+    return page;
+  },
+
+  /** Two tabs on one batch keep each other's edits, and a deleted batch stays deleted. */
+  async twoTabs() {
+    const a = await open({ viewport: { width: 1200, height: 800 } });
+    await importDemo(a);
+    await a.waitForTimeout(1800); // thumbnail and autosave
+    const b = await a.context().newPage();
+    b.on('pageerror', (e) => a.errors.push(e.message));
+    await b.goto(a.url());
+    await b.waitForFunction(() => window.__rePhotoroom?.store.itemCount === 12);
+    const saved = () => b.evaluate(async () => {
+      const { db } = await import('./js/db.js');
+      const p = (await db.listProjects())[0];
+      return p && { rev: p.rev, names: p.state.sections.flatMap((s) => s.itemIds).map((id) => p.state.items[id].name) };
+    });
+
+    // An idle tab must not write its old copy.
+    await b.evaluate(() => { const { store } = window.__rePhotoroom; store.renameItem(store.allItemsInOrder()[0].id, 'FROM B'); return store.flush(); });
+    await a.evaluate(() => window.__rePhotoroom.store.flush());
+    check((await saved()).names[0] === 'FROM B', 'an idle tab overwrote newer edits');
+    await a.waitForFunction(() => window.__rePhotoroom.store.allItemsInOrder()[0].name === 'FROM B');
+
+    // Both tabs edit before either has saved.
+    const names = await Promise.all([[a, 1, 'A1'], [b, 2, 'B2']].map(([page, i, name]) => page.evaluate(([i, name]) => {
+      const { store } = window.__rePhotoroom;
+      const id = store.allItemsInOrder()[i].id;
+      store.renameItem(id, name);
+      if (name === 'A1') store.deleteItems([store.allItemsInOrder()[11].id]);
+      else store.duplicateItem(store.allItemsInOrder()[5].id);
+      return name;
+    }, [i, name])));
+    const settled = async (page) => page.waitForFunction(() => {
+      const { store } = window.__rePhotoroom;
+      const n = store.allItemsInOrder().map((i) => i.name);
+      return n[1] === 'A1' && n[2] === 'B2' && n.length === 12 && Object.keys(store.project.items).length === 12;
+    });
+    await Promise.all([settled(a), settled(b)]);
+    await a.waitForTimeout(2500);
+    const one = await saved();
+    check(names.every((n) => one.names.includes(n)) && one.names.length === 12, `edits from both tabs should be saved: ${one.names}`);
+    await a.waitForTimeout(1500);
+    check((await saved()).rev === one.rev, 'the tabs keep saving in turns');
+
+    // Deleting it in one tab closes it in the other instead of bringing it back.
+    await b.evaluate(() => { const { store } = window.__rePhotoroom; return store.deleteProject(store.project.id); });
+    await a.waitForFunction(() => !window.__rePhotoroom.store.project && window.__rePhotoroom.view === 'projects');
+    await a.waitForTimeout(800);
+    check(!(await saved()), 'a deleted batch came back');
+    return a;
+  },
+
+  /** Undo, redo and duplicate while photos are still being cut out. */
+  async undoWhileCutting() {
+    const page = await open({ viewport: { width: 1200, height: 800 } });
+    const all = (n) => page.waitForFunction((n) => {
+      const items = Object.values(window.__rePhotoroom.store.project.items);
+      return items.length === n && items.every((i) => i.status === 'ready' && i.cutoutBlobId);
+    }, n);
+    await page.evaluate(async () => {
+      const { store, importDemo } = window.__rePhotoroom;
+      importDemo();
+      while (!store.itemCount) await new Promise((r) => setTimeout(r, 1));
+      store.duplicateItem(store.allItemsInOrder()[11].id); // still waiting for its cut-out
+      store.addSection('Later');
+    });
+    await all(13);
+    await page.evaluate(() => window.__rePhotoroom.store.undo()); // to when nothing was cut out yet
+    await all(13);
+    await page.evaluate(() => {
+      const { store } = window.__rePhotoroom;
+      store.undo();
+      store.undo();
+      if (store.itemCount) throw new Error('undo should take back the import');
+      store.redo();
+    });
+    await all(12);
+
+    // Redo cut-out stays one undo step, during and after the work.
+    const cutouts = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => i.cutoutBlobId).join());
+    const before = await cutouts();
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.redoCutouts([store.allItemsInOrder()[0].id]); store.undo(); });
+    await all(12);
+    await page.waitForTimeout(3000);
+    check((await cutouts()) === before, 'undoing "Redo cut-out" should bring the old cut-out back');
+    return page;
+  },
+
+  /** Deleting a batch frees its photos and nobody else's. */
+  async deleteFreesPhotos() {
+    const page = await open({ viewport: { width: 1200, height: 800 } });
+    await importDemo(page);
+    const result = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const count = () => new Promise((ok) => {
+        const o = indexedDB.open('re-photoroom');
+        o.onsuccess = () => (o.result.transaction('blobs').objectStore('blobs').count().onsuccess = (e) => { ok(e.target.result); o.result.close(); });
+      });
+      const first = store.project.id;
+      await store.flush();
+      const one = await count();
+      await store.createProject('Second');
+      window.__rePhotoroom.importDemo();
+      while (store.itemCount !== 12 || store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+      store.deleteItems([store.allItemsInOrder()[0].id]); // only undo still needs this photo
+      await store.flush();
+      const two = await count();
+      const second = store.project.id;
+      store.closeProject();
+      await store.deleteProject(second);
+      const left = await count();
+      await store.openProject(first);
+      const whole = store.allItemsInOrder().every((i) => store.getBlob(i.sourceBlobId)?.size && store.getBlob(i.cutoutBlobId)?.size);
+      await store.deleteProject(first);
+      return { one, two, left, whole, end: await count() };
+    });
+    check(result.two === result.one * 2 && result.left === result.one && result.whole && result.end === 0, `wrong photos left: ${JSON.stringify(result)}`);
+    return page;
+  },
+
+  /** Exported pixels: white behind JPGs, and full resolution for big photos. */
+  async exportPixels() {
+    const page = await open({ viewport: { width: 1200, height: 800 } });
+    const r = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const c = document.createElement('canvas');
+      c.width = 4000;
+      c.height = 3000;
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff';
+      x.fillRect(0, 0, 4000, 3000);
+      x.fillStyle = '#a33';
+      x.fillRect(800, 600, 2400, 1800);
+      x.fillStyle = '#033';
+      for (let i = 1000; i < 3000; i += 4) x.fillRect(i, 1000, 2, 1000); // 2 px stripes blur away at 1400 px
+      await store.addFiles([new File([await new Promise((ok) => c.toBlob(ok))], 'big.png', { type: 'image/png' })]);
+      while (store.allItemsInOrder()[0].status !== 'ready') await new Promise((ok) => setTimeout(ok, 20));
+      store.selectAll();
+      const run = async (format) => {
+        const { files } = await store.exportItems({ format, pack: 'images' });
+        const b = await createImageBitmap(files[0].blob);
+        const o = new OffscreenCanvas(b.width, b.height).getContext('2d', { willReadFrequently: true });
+        o.drawImage(b, 0, 0);
+        const row = o.getImageData(0, b.height >> 1, b.width, 1).data;
+        const reds = [];
+        for (let i = (b.width >> 1) - 50; i < (b.width >> 1) + 50; i++) reds.push(row[i * 4]);
+        return { type: files[0].blob.type, size: [b.width, b.height], corner: [...o.getImageData(3, 3, 1, 1).data], stripes: reds.filter((v, i) => i && reds[i - 1] < 85 !== v < 85).length };
+      };
+      const { subjectBoxSize } = await import('./js/imageproc.js');
+      store.setPlacement?.({ type: 'original' });
+      const jpg = await run('jpg');
+      const png = await run('png');
+      store.setOutputSize({ type: 'subjectBox' });
+      return { jpg, png, box: await run('png'), hint: subjectBoxSize(store.allItemsInOrder()[0]) };
+    });
+    check(r.jpg.type === 'image/jpeg' && r.jpg.corner.join() === '255,255,255,255', `JPG background should be white: ${r.jpg.corner}`);
+    check(r.png.corner[3] === 0, 'PNG background should stay transparent');
+    check(r.png.size.join() === '4000,3000' && r.png.stripes > 45, `fine detail was lost in the export: ${JSON.stringify(r.png)}`);
+    check(Math.abs(r.box.size[0] - 2400) < 12 && Math.abs(r.box.size[1] - 1800) < 12 && r.box.stripes > 45, `subject box should be full size: ${JSON.stringify(r.box)}`);
+    check(r.box.size.join() === [r.hint.width, r.hint.height].join(), `size shown ${JSON.stringify(r.hint)}, exported ${r.box.size}`);
     return page;
   },
 

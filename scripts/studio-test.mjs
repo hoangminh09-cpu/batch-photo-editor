@@ -489,6 +489,7 @@ const scenarios = {
     await page.begin('shadows', 0);
     await page.shot('phone-editor');
     await page.fits('phone editor');
+    check(await page.isVisible('#btnExport'), 'Export must be reachable on a phone');
     for (const t of ['background', 'insert', 'text', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
       await page.locator(`[data-tab="${t}"]`).tap();
       await page.waitForTimeout(100);
