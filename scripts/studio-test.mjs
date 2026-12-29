@@ -574,6 +574,56 @@ const scenarios = {
     return page;
   },
 
+  /** Close-ups learn the floor from other photos of the shoot, and never lose product. */
+  async closeUps() {
+    const page = await open();
+    const r = await page.evaluate(async () => {
+      const { cutoutLikeOthers } = await import('./js/imageproc.js');
+      const draw = (paint, floor) => {
+        const c = document.createElement('canvas');
+        c.width = c.height = 800;
+        const x = c.getContext('2d');
+        if (floor) for (let i = 0; i < 80; i++) {
+          x.fillStyle = `hsl(${28 + (i % 4) * 3} 45% ${50 + ((i * 7) % 5) * 5}%)`;
+          x.fillRect(0, i * 10, 800, 10);
+        }
+        paint(x);
+        return new Promise((ok) => c.toBlob(ok));
+      };
+      const shirt = (x) => {
+        x.fillStyle = '#1b1d2a';
+        x.fillRect(200, 200, 400, 400);
+        x.fillStyle = '#e4e4ea';
+        x.fillRect(200, 200, 80, 400);
+      };
+      const refs = [{ source: await draw(shirt, true), cutout: await draw(shirt, false) }];
+      // Dark fabric with a warm-lit white panel at the frame; the second one also shows some floor.
+      const fabric = (x) => {
+        x.fillStyle = '#26262c';
+        x.fillRect(0, 0, 800, 800);
+        x.fillStyle = '#ece8de';
+        x.fillRect(0, 300, 200, 500);
+      };
+      const corner = (x) => {
+        x.beginPath();
+        [[0, 0], [300, 0], [800, 160], [800, 800], [0, 800]].forEach((p) => x.lineTo(...p));
+        x.clip();
+        fabric(x);
+      };
+      const whole = await cutoutLikeOthers(await draw(fabric, true), refs);
+      const cut = await cutoutLikeOthers(await draw(corner, true), refs);
+      const c = document.createElement('canvas');
+      c.width = c.height = 800;
+      const x = c.getContext('2d');
+      x.drawImage(await createImageBitmap(cut.blob), 0, 0);
+      const at = (px, py) => x.getImageData(px, py, 1, 1).data[3];
+      return { whole: whole.ok, cut: cut.ok, floor: [at(780, 20), at(600, 30)], product: [at(100, 100), at(700, 220), at(50, 600), at(400, 780)] };
+    });
+    check(!r.whole, 'a close-up without floor must be kept whole');
+    check(r.cut && r.floor.every((a) => a < 15) && r.product.every((a) => a > 240), `floor in the corner: ${JSON.stringify(r)}`);
+    return page;
+  },
+
   async offline() {
     const page = await open();
     await page.evaluate(() => navigator.serviceWorker.ready);

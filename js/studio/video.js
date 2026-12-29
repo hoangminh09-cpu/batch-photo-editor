@@ -61,15 +61,24 @@ export function drawFrame(ctx, doc, scale, motion, t) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
 }
 
-export const videoType = () =>
+const videoTypes = () =>
   typeof MediaRecorder === 'undefined'
-    ? null
-    : ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((m) => MediaRecorder.isTypeSupported(m)) || null;
+    ? []
+    : ['video/mp4;codecs=avc1.640028', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].filter((m) => MediaRecorder.isTypeSupported(m));
+export const videoType = () => videoTypes()[0] || null;
 
 /** Records in real time. Resolves to a Blob. */
 export async function recordVideo(doc, motion, seconds, onProgress) {
-  const type = videoType();
-  if (!type) throw new Error('This browser cannot record video');
+  if (!videoType()) throw new Error('This browser cannot record video');
+  // A browser can claim a format and still record nothing when its encoder is unavailable.
+  for (const type of videoTypes()) {
+    const blob = await recordAs(type, doc, motion, seconds, onProgress).catch((e) => console.info('Recording failed:', type, e.message));
+    if (blob?.size) return blob;
+  }
+  throw new Error('This device could not record the video. Close other apps and try again.');
+}
+
+async function recordAs(type, doc, motion, seconds, onProgress) {
   await preload(doc);
   const scale = Math.min(1, 1080 / Math.min(doc.w, doc.h), 1920 / Math.max(doc.w, doc.h));
   const canvas = document.createElement('canvas');

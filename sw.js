@@ -1,5 +1,5 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v3';
+const CACHE = 're-photoroom-v4';
 const SHELL = [
   './', './studio.html', './styles.css', './studio.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
   ...['ai', 'app', 'db', 'demo', 'imageproc', 'matte', 'matte-models', 'matte-worker', 'platform', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),

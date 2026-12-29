@@ -249,7 +249,29 @@ function drawContain(ctx, bmp, w, h) {
  * ok is false when there is nothing sensible to remove, such as a close-up that
  * fills the frame. Callers then keep the whole photo.
  */
-export async function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } = {}) {
+export function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } = {}) {
+  return cutOut(sourceBlob, maxSide, async (img, canvas) => {
+    const plain = ai === 'always' ? null : plainBackdropMask(img);
+    if (plain || ai === 'never') return { alpha: plain, method: 'plain' };
+    const found = await findSubject((c, side) => c.drawImage(canvas, 0, 0, side, side));
+    return { alpha: isSubject(found) ? refineMask(img, found) : null, method: 'model' };
+  });
+}
+
+/**
+ * For close-ups the model cannot read: removes what looks like the background of
+ * other photos from the same shoot. refs: [{ source, cutout }] blobs.
+ */
+export async function cutoutLikeOthers(sourceBlob, refs, { maxSide = 1400 } = {}) {
+  const likely = await learnBackground(refs);
+  return cutOut(sourceBlob, maxSide, async (img, canvas) => {
+    const alpha = backgroundAtEdges(canvas, likely);
+    return { alpha: alpha && refineMask(img, { alpha, side: LEARN_SIDE }), method: 'colour' };
+  });
+}
+
+/** Decodes the photo, applies the alpha that find() returns, and measures the result. */
+async function cutOut(sourceBlob, maxSide, find) {
   const bmp = await acquireImage(sourceBlob);
   const srcW = bmp.width;
   const srcH = bmp.height;
@@ -262,14 +284,8 @@ export async function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } 
   bmp.release();
   try {
     const img = ctx.getImageData(0, 0, W, H);
-    const plain = ai === 'always' ? null : plainBackdropMask(img);
-    let alpha = plain;
-    let ok = !!plain;
-    if (!plain && ai !== 'never') {
-      const found = await findSubject((c, side) => c.drawImage(canvas, 0, 0, side, side));
-      ok = isSubject(found);
-      if (ok) alpha = refineMask(img, found);
-    }
+    const { alpha, method } = await find(img, canvas);
+    const ok = !!alpha;
     let kept = 0;
     let [minX, minY, maxX, maxY] = [W, H, -1, -1];
     if (ok) {
@@ -295,7 +311,7 @@ export async function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } 
       height: H,
       coverage: ok ? 1 - kept / (W * H) : 0,
       ok,
-      method: plain ? 'plain' : 'model',
+      method,
       box: maxX >= 0 ? { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 } : { x: 0, y: 0, w: W, h: H },
     };
   } finally {
@@ -303,22 +319,109 @@ export async function computeCutout(sourceBlob, { maxSide = 1400, ai = 'auto' } 
   }
 }
 
-/** Area of the largest connected patch where inside(p) is true, the total, and whether that patch reaches the frame. */
-function largestPatch(inside, w, h) {
+const LEARN_SIDE = 512;
+
+/** Colour cell of a pixel: coarse brightness (8 steps), finer colour (32 x 32 steps). */
+function colourCell(d, i) {
+  const y = d[i] * 0.299 + d[i + 1] * 0.587 + d[i + 2] * 0.114;
+  const u = Math.min(31, Math.max(0, (d[i] - y + 128) >> 3));
+  const v = Math.min(31, Math.max(0, (d[i + 2] - y + 128) >> 3));
+  return ((y >> 5) << 10) | (u << 5) | v;
+}
+
+/** Per colour cell: how much likelier it is in the backgrounds than in the subjects (log ratio, capped). */
+async function learnBackground(refs) {
+  const side = 256;
+  const back = new Float32Array(8192);
+  const front = new Float32Array(8192);
+  const canvas = makeCanvas(side, side);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  const pixels = async (blob) => {
+    const bmp = await acquireImage(blob, 512);
+    ctx.clearRect(0, 0, side, side);
+    ctx.drawImage(bmp.src, 0, 0, side, side);
+    bmp.release();
+    return ctx.getImageData(0, 0, side, side).data;
+  };
+  for (const { source, cutout } of refs) {
+    const s = await pixels(source);
+    const c = await pixels(cutout);
+    for (let i = 0; i < s.length; i += 4) {
+      if (c[i + 3] < 8) back[colourCell(s, i)]++;
+      else if (c[i + 3] > 247) front[colourCell(s, i)]++;
+    }
+  }
+  releaseCanvas(canvas);
+  // Neighbouring cells count too, because light differs a little between photos.
+  const spread = (a) => {
+    for (const step of [1024, 32, 1]) {
+      const size = step === 1024 ? 8 : 32;
+      const from = a.slice();
+      for (let k = 0; k < a.length; k++) {
+        const at = Math.floor(k / step) % size;
+        a[k] = from[k] * 0.5 + (at ? from[k - step] : 0) * 0.25 + (at < size - 1 ? from[k + step] : 0) * 0.25;
+      }
+    }
+    const total = a.reduce((m, x) => m + x, 0) || 1;
+    return a.map((x) => x / total);
+  };
+  const [b, f] = [spread(back), spread(front)];
+  // The colour must also belong to the background at any brightness. Otherwise a white
+  // or black part of the product could pass for a highlight or a shadow on the floor.
+  const anyLight = (a) => {
+    const sum = new Float32Array(1024);
+    a.forEach((x, k) => (sum[k & 1023] += x));
+    return sum;
+  };
+  const [bc, fc] = [anyLight(b), anyLight(f)];
+  // The constants keep colours that were hardly ever seen from counting as evidence.
+  const ratio = (x, y, rare) => Math.min(4, Math.max(-4, Math.log((x + rare) / (y + rare))));
+  return b.map((x, k) => Math.min(ratio(x, f[k], 3e-4), ratio(bc[k & 1023], fc[k & 1023], 2e-3)));
+}
+
+/** A square mask without the background areas that touch the frame, or null if there are none. */
+function backgroundAtEdges(photo, likely) {
+  const S = LEARN_SIDE;
+  const canvas = makeCanvas(S, S);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(photo, 0, 0, S, S);
+  const { data } = ctx.getImageData(0, 0, S, S);
+  releaseCanvas(canvas);
+  const score = new Float32Array(S * S);
+  for (let p = 0; p < S * S; p++) score[p] = likely[colourCell(data, p * 4)];
+  boxMean(score, S, S, 3, new Float32Array(S * S));
+
+  const alpha = new Uint8Array(S * S).fill(255);
+  const removed = eachPatch((p) => score[p] > 1, S, S, (patch, atEdge) => {
+    // Small or doubtful areas stay: a leftover is easier to fix than a hole in the product.
+    const mean = patch.reduce((m, p) => m + score[p], 0) / patch.length;
+    if (!atEdge || patch.length < S * S * 0.003 || mean < 2.5) return 0;
+    for (const p of patch) alpha[p] = 0;
+    return patch.length;
+  });
+  if (!removed || removed > S * S * 0.8) return null;
+  // Specks left inside the removed area are floor details, not product.
+  eachPatch((p) => alpha[p] > 0, S, S, (patch) => {
+    if (patch.length < S * S * 0.01) for (const p of patch) alpha[p] = 0;
+    return 0;
+  });
+  return alpha;
+}
+
+/** Calls visit(pixels, reachesFrame) for every connected patch where inside(p) is true. Returns the sum of its results. */
+function eachPatch(inside, w, h, visit) {
   const seen = new Uint8Array(w * h);
   const queue = new Int32Array(w * h);
-  let best = 0;
-  let total = 0;
-  let bestAtEdge = false;
+  let sum = 0;
   for (let s = 0; s < w * h; s++) {
     if (seen[s] || !inside(s)) continue;
-    let head = 0;
     let tail = 0;
     let edge = false;
     seen[s] = 1;
     queue[tail++] = s;
-    while (head < tail) {
-      const p = queue[head++];
+    for (let head = 0; head < tail; head++) {
+      const p = queue[head];
       const x = p % w;
       if (x === 0 || x === w - 1 || p < w || p >= w * (h - 1)) edge = true;
       for (const q of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, p - w, p + w]) {
@@ -327,12 +430,22 @@ function largestPatch(inside, w, h) {
         queue[tail++] = q;
       }
     }
-    total += tail;
-    if (tail > best) {
-      best = tail;
-      bestAtEdge = edge;
-    }
+    sum += visit(queue.subarray(0, tail), edge);
   }
+  return sum;
+}
+
+/** Area of the largest connected patch where inside(p) is true, the total, and whether that patch reaches the frame. */
+function largestPatch(inside, w, h) {
+  let best = 0;
+  let bestAtEdge = false;
+  const total = eachPatch(inside, w, h, (patch, atEdge) => {
+    if (patch.length > best) {
+      best = patch.length;
+      bestAtEdge = atEdge;
+    }
+    return patch.length;
+  });
   return { best, total, bestAtEdge };
 }
 

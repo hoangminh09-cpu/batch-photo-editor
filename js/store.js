@@ -5,6 +5,7 @@ import {
   CONCURRENCY,
   defaultDoc,
   computeCutout,
+  cutoutLikeOthers,
   isSupportedImage,
   renderItem,
   canvasToBlob,
@@ -62,7 +63,7 @@ export class BatchStore extends EventTarget {
     this._txSnapshot = null;
     this._queue = [];
     this._active = 0;
-    this._keptWhole = 0;
+    this._keptWhole = []; // ids of photos in which the model found no subject
     this._thumbTimer = null;
     this.getBlob = (id) => this.blobs.get(id) || null;
     this.scheduleSave = debounce(async () => {
@@ -503,10 +504,10 @@ export class BatchStore extends EventTarget {
         .catch(() => {})
         .finally(() => {
           this._active--;
-          if (!this._active && !this._queue.length && this._keptWhole) {
-            const n = this._keptWhole;
-            this._keptWhole = 0;
-            this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'info', message: `${n} photo${n === 1 ? ' has' : 's have'} no clear background to remove, so the whole photo was kept.` } }));
+          if (!this._active && !this._queue.length && this._keptWhole.length) {
+            const ids = this._keptWhole;
+            this._keptWhole = [];
+            this._enqueue(() => this._cutCloseUps(ids));
           }
           this._pumpQueue();
         });
@@ -526,18 +527,15 @@ export class BatchStore extends EventTarget {
       if (!live) return;
       live.sourceDims = { width: res.srcWidth, height: res.srcHeight };
       if (res.ok) {
-        const cutBlobId = this.putBlob(res.blob);
-        live.cutoutBlobId = cutBlobId;
-        live.cutoutBox = res.box;
-        live.cutoutOk = true;
-        live.cutoutCoverage = res.coverage;
+        this._setCutout(live, res);
       } else {
         // Nothing to remove, so the whole photo is used.
         live.cutoutOk = false;
         live.cutoutBlobId = null;
         live.cutoutBox = null;
         live.cutoutCoverage = 0;
-        this._keptWhole++;
+        live.cutoutMethod = null;
+        this._keptWhole.push(itemId);
       }
       live.status = 'ready';
       live.error = null;
@@ -554,6 +552,47 @@ export class BatchStore extends EventTarget {
       this.emit({ ids: [itemId] });
       this.scheduleSave();
     }
+  }
+
+  _setCutout(item, res) {
+    item.cutoutBlobId = this.putBlob(res.blob);
+    item.cutoutBox = res.box;
+    item.cutoutOk = true;
+    item.cutoutCoverage = res.coverage;
+    item.cutoutMethod = res.method;
+  }
+
+  /** Second try for close-ups, once the rest of the batch shows what the background looks like. */
+  async _cutCloseUps(ids) {
+    const pid = this.project?.id;
+    let whole = 0;
+    for (const id of ids) {
+      const item = this.project?.items[id];
+      if (!item || item.cutoutOk || item.status !== 'ready') continue;
+      // The nearest photos in the section most likely show the same product and floor.
+      const order = this.project.sections.find((s) => s.itemIds.includes(id))?.itemIds || [];
+      const at = order.indexOf(id);
+      const refs = order
+        .map((other, i) => ({ item: this.project.items[other], far: Math.abs(i - at) }))
+        .filter(({ item: o }) => o?.cutoutOk && ['plain', 'model'].includes(o.cutoutMethod))
+        .sort((m, n) => m.far - n.far)
+        .slice(0, 4)
+        .map(({ item: o }) => ({ source: this.blobs.get(o.sourceBlobId), cutout: this.blobs.get(o.cutoutBlobId) }))
+        .filter((r) => r.source && r.cutout);
+      const res = refs.length ? await cutoutLikeOthers(this.blobs.get(item.sourceBlobId), refs).catch(() => null) : null;
+      if (this.project?.id !== pid) return;
+      const live = this.project.items[id];
+      if (!live || live.cutoutOk || live.status !== 'ready') continue;
+      if (!res?.ok) {
+        whole++;
+        continue;
+      }
+      this._setCutout(live, res);
+      this.emit({ ids: [id] });
+      this.scheduleSave();
+      this.scheduleThumbnail();
+    }
+    if (whole) this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'info', message: `${whole} photo${whole === 1 ? ' has' : 's have'} no clear background to remove, so the whole photo was kept.` } }));
   }
 
   retryItem(itemId) {
