@@ -27,6 +27,7 @@ import {
   keepAwake,
   setupPlatform,
 } from './platform.js';
+import { closeMenu, openMenu } from './menu.js';
 import { band, unband } from './rubber.js';
 import { reviewChoice } from './matte.js';
 import {
@@ -38,7 +39,6 @@ import {
   deepClone,
   timeAgo,
   leave,
-  placeMenu,
   showBackdrop,
 } from './util.js';
 
@@ -66,7 +66,6 @@ let activeTab = 'background';
 let noticeCount = 0;
 
 let activeOverlay = null; // { el, dismissible, onClose }
-let openMenuEl = null;
 let focusedItemId = null;
 let focusRenderToken = 0;
 
@@ -654,8 +653,8 @@ function goBack() {
     cutoutEditor.cancelTool();
     return true;
   }
-  if (openMenuEl) closeMenu();
-  else if (activeOverlay) (activeOverlay.requestClose || closeOverlay)();
+  if (closeMenu()) return true;
+  if (activeOverlay) (activeOverlay.requestClose || closeOverlay)();
   else if (editorOpen()) closeEditor();
   else if (view === 'workspace' && (store.selection.size || selectMode)) endSelection();
   else if (view === 'workspace') showProjects();
@@ -1726,49 +1725,7 @@ function openProjectMenu(anchor, id) {
   ]);
 }
 
-/* ============================================================ Menus, modals & overlays */
-function closeMenu() {
-  if (openMenuEl) {
-    leave(openMenuEl);
-    openMenuEl = null;
-    document.removeEventListener('pointerdown', onDocPointerMenu, true);
-  }
-}
-
-function onDocPointerMenu(e) {
-  if (openMenuEl && !openMenuEl.contains(e.target)) closeMenu();
-}
-
-function openMenu(anchor, items) {
-  closeMenu();
-  const menu = document.createElement('div');
-  menu.className = 'menu';
-  menu.setAttribute('role', 'menu');
-  for (const it of items) {
-    if (it.sep) {
-      const sep = document.createElement('div');
-      sep.className = 'menu-sep';
-      menu.appendChild(sep);
-      continue;
-    }
-    const btn = document.createElement('button');
-    btn.className = `menu-item ${it.danger ? 'danger' : ''}`;
-    btn.setAttribute('role', 'menuitem');
-    btn.disabled = !!it.disabled;
-    btn.innerHTML = `${it.icon ? svgIcon(it.icon, 15) : '<span style="width:15px"></span>'}<span>${escapeHtml(it.label)}</span>`;
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      closeMenu();
-      it.action?.();
-    });
-    menu.appendChild(btn);
-  }
-  document.body.appendChild(menu);
-  placeMenu(menu, anchor);
-  openMenuEl = menu;
-  setTimeout(() => document.addEventListener('pointerdown', onDocPointerMenu, true), 0);
-}
-
+/* ============================================================ Modals & overlays */
 function openOverlay(html, { dismissible = true, onClose = null } = {}) {
   closeOverlay();
   closeMenu();
@@ -2677,10 +2634,6 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
-      if (openMenuEl) {
-        closeMenu();
-        return;
-      }
       if (activeOverlay) {
         if (activeOverlay.dismissible) closeOverlay();
         return;

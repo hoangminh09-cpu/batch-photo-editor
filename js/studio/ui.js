@@ -1,5 +1,5 @@
-/** Toasts, dialogs, menus and file pickers for the Studio page. */
-import { escapeHtml, leave, placeMenu, showBackdrop, svgIcon } from '../util.js';
+/** Toasts, dialogs and file pickers for the Studio page. */
+import { escapeHtml, leave, showBackdrop, svgIcon } from '../util.js';
 import { isIOS } from '../platform.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -69,36 +69,6 @@ export function askConfirm(title, message, confirm = 'Delete') {
       closeModal();
     };
   });
-}
-
-let menuClose = null;
-export const closeMenu = () => menuClose?.();
-
-export function openMenu(anchor, items) {
-  closeMenu();
-  const menu = document.createElement('div');
-  menu.className = 'menu';
-  menu.setAttribute('role', 'menu');
-  for (const it of items) {
-    const b = document.createElement('button');
-    b.className = `menu-item ${it.danger ? 'danger' : ''}`;
-    b.setAttribute('role', 'menuitem');
-    b.innerHTML = `${icon(it.icon, 15)}<span>${esc(it.label)}</span>`;
-    b.onclick = () => {
-      closeMenu();
-      it.action();
-    };
-    menu.append(b);
-  }
-  document.body.append(menu);
-  placeMenu(menu, anchor);
-  const outside = (e) => !menu.contains(e.target) && closeMenu();
-  menuClose = () => {
-    menuClose = null;
-    leave(menu);
-    document.removeEventListener('pointerdown', outside, true);
-  };
-  document.addEventListener('pointerdown', outside, true);
 }
 
 /** Opens the file picker; resolves to an array of files (empty when cancelled). */

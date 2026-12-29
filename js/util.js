@@ -22,18 +22,6 @@ export function leave(el) {
   setTimeout(() => el.remove(), 160);
 }
 
-/** Before a menu shows: opens on the button's own edge and shrinks back toward it on closing. */
-export function placeMenu(menu, anchor) {
-  const r = anchor.getBoundingClientRect();
-  const middle = r.left + r.width / 2;
-  const right = middle + anchor.offsetWidth / 2; // the button may still be springing back from the press
-  const left = Math.max(8, Math.min(innerWidth - menu.offsetWidth - 8, right - menu.offsetWidth));
-  const below = r.bottom + 6 + menu.offsetHeight <= innerHeight - 8;
-  menu.style.left = `${left}px`;
-  menu.style.top = `${below ? r.bottom + 6 : Math.max(8, r.top - menu.offsetHeight - 6)}px`;
-  menu.style.transformOrigin = `${middle - left}px ${below ? 'top' : 'bottom'}`;
-}
-
 /** Adds a dialog to the page. Following straight on another one, it takes over the dark background. */
 export function showBackdrop(root, backdrop) {
   const old = root.querySelector('.leaving');

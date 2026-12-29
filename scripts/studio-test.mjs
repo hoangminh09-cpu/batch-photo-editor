@@ -669,6 +669,110 @@ const scenarios = {
     return page;
   },
 
+  /** Menus grow out of their button, settle beside it and shrink back into it. */
+  async menus() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open(pixel);
+    /** Presses a button and holds its menu at `ms`. Returns the boxes of the menu, its first item and the button. */
+    const press = (sel, ms) => page.evaluate(([s, t]) => {
+      const button = document.querySelector(s);
+      button.click();
+      const menu = document.querySelector('.menu');
+      window.held = menu.getAnimations({ subtree: true });
+      for (const a of window.held) { a.pause(); a.currentTime = t; }
+      const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+      return { menu: box(menu), item: box(menu.querySelector('.menu-item')), button: box(button), room: innerWidth };
+    }, [sel, ms]);
+    const settle = async (left) => {
+      await page.evaluate(() => window.held.forEach((a) => a.finish()));
+      await page.waitForFunction((n) => !document.querySelector('.menu.moving') && document.querySelectorAll('.menu').length === n, left, { timeout: 3000 });
+    };
+    const near = (a, b, by = 1) => a.every((v, i) => Math.abs(v - b[i]) <= by);
+    const count = () => page.evaluate(() => window.__rePhotoroom.store.itemCount);
+    const morphs = async (name, sel) => {
+      const start = await press(sel, 0);
+      check(near(start.menu, start.button), `${name}: should start as its button: ${JSON.stringify(start)}`);
+      await settle(1);
+      const end = await page.evaluate(() => { const r = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }; return { menu: r(document.querySelector('.menu')), item: r(document.querySelector('.menu-item')) }; });
+      const [, top, , height] = start.button;
+      const gap = end.menu[1] > top ? end.menu[1] - top - height : top - end.menu[1] - end.menu[3];
+      check(Math.abs(gap - 6) <= 1, `${name}: should settle beside its button, not ${gap}px away`);
+      check(end.menu[0] >= 7 && end.menu[0] + end.menu[2] <= start.room - 7, `${name}: should stay on screen`);
+      check(near(start.item, end.item), `${name}: the items should not move: ${start.item} to ${end.item}`);
+      await page.shot(`menu-${name}`);
+      const back = await press(sel, 75);
+      check(back.menu[3] < end.menu[3] * 0.8 && near(back.item, end.item), `${name}: a second press should shrink it: ${JSON.stringify(back)}`);
+      await settle(0);
+      return end.menu[1] > top;
+    };
+
+    await page.begin('shadows');
+    await page.tab('edit');
+    await morphs('layer', '[data-menu="style"]');
+    await page.click('#btnHome');
+    await page.waitForSelector('[data-dmenu]');
+    await morphs('design', '[data-dmenu]');
+    await page.tap('[data-dmenu]');
+    await page.keyboard.press('Escape');
+    await page.waitForSelector('.menu', { state: 'detached' });
+
+    await page.goto(`${base}/batch.html`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(3)));
+    await page.waitForFunction(() => document.querySelectorAll('.tile.has-preview:not(.processing)').length === 3);
+    check(await morphs('photo', '.tile-menu-btn'), 'the menu of a photo at the top should open below it');
+    await morphs('section', '[data-action="section-more"]');
+    await morphs('add', '[data-tabbar="add"]');
+    await page.tap('[data-tabbar="select"]');
+    await page.locator('.tile').first().tap();
+    const more = '[data-tabbar="more"]';
+    check(!(await morphs('more', more)), 'More should open above the bar');
+
+    // Real taps: the second one closes it, also on the way, and never lands on an item.
+    const at = await page.locator(more).boundingBox();
+    const tap = () => page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+    for (const wait of [0, 60, 400]) {
+      await tap();
+      await page.waitForTimeout(wait);
+      await tap();
+      await page.waitForFunction(() => !document.querySelector('.menu'), null, { timeout: 3000 });
+      check(await count() === 3 && await page.isVisible(more), `a second tap after ${wait} ms should only close the menu`);
+    }
+    await tap();
+    await page.tap('.menu-item:has-text("Copy look")');
+    await page.waitForFunction(() => !document.querySelector('.menu'), null, { timeout: 3000 });
+
+    // Without its button there is nothing to shrink into.
+    await press(more, 0);
+    await settle(1);
+    const [was, now, rest] = await page.evaluate((s) => {
+      const menu = document.querySelector('.menu');
+      const height = menu.offsetHeight;
+      document.querySelector(s).style.display = 'none';
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      window.held = menu.getAnimations({ subtree: true });
+      for (const a of window.held) { a.pause(); a.currentTime = 75; }
+      return [height, menu.offsetHeight, +getComputedStyle(menu).opacity];
+    }, more);
+    check(was === now && rest < 1, `without its button it should only fade: ${[was, now, rest]}`);
+    await settle(0);
+    await page.evaluate((s) => { document.querySelector(s).style.display = ''; }, more);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const calm = await press(more, 20);
+    check(calm.menu[1] + calm.menu[3] <= calm.button[1], `no growing with less motion: ${calm.menu}`);
+    await settle(1);
+    const gone = await press(more, 75);
+    check(near(gone.menu, calm.menu), `no shrinking with less motion: ${gone.menu}`);
+    await settle(0);
+    await page.emulateMedia({ reducedMotion: null });
+
+    await tap();
+    await page.tap('.menu-item.danger');
+    await page.waitForFunction(() => !document.querySelector('.menu'), null, { timeout: 3000 });
+    check(await count() === 2, 'Delete should still work');
+    return page;
+  },
   async phone() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
     const page = await open(pixel);

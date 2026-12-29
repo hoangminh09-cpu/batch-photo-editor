@@ -12,7 +12,8 @@ import { sdb } from './db.js';
 import * as E from './editor.js';
 import { bindPanels, connectDialog, loadBrand, loadTemplates, makeScenes, renderPanel, setTab, syncPanel, ui } from './panels.js';
 import { cancelTool, toolOpen } from './tools.js';
-import { $, askConfirm, askText, busy, closeMenu, closeModal, esc, icon, modalOpen, openMenu, openModal, pickFiles, toast } from './ui.js';
+import { $, askConfirm, askText, busy, closeModal, esc, icon, modalOpen, openModal, pickFiles, toast } from './ui.js';
+import { closeMenu, openMenu } from '../menu.js';
 
 const { ed } = E;
 
@@ -348,6 +349,7 @@ function bind() {
   $('btnHome').onclick = () => (ed.doc ? showHome() : undefined);
   $('btnUndo').onclick = E.undo;
   $('btnRedo').onclick = E.redo;
+  if (closeMenu()) return true;
   $('btnExport').onclick = E.openExport;
   $('btnZoomIn').onclick = () => ed.zoomBy(1.25);
   $('btnZoomOut').onclick = () => ed.zoomBy(0.8);
@@ -418,7 +420,6 @@ function bind() {
 
   addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && (toolOpen() || modalOpen())) {
-      closeMenu();
       if (modalOpen()) closeModal();
       else cancelTool();
       return;

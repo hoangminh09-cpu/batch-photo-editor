@@ -12,7 +12,8 @@ import { DEFAULTS, checkUrl, editImage, generateImages, getService, setService }
 import { MOTIONS, drawFrame, recordVideo, videoType } from './video.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
-import { $, askConfirm, askText, busy, closeModal, esc, icon, openMenu, openModal, pickFiles, toast } from './ui.js';
+import { $, askConfirm, askText, busy, closeModal, esc, icon, openModal, pickFiles, toast } from './ui.js';
+import { openMenu } from '../menu.js';
 
 const { ed } = E;
 const panel = $('panel');
@@ -145,7 +146,7 @@ function editPanel() {
   out.push(group('Blend and pattern', `${slide('Opacity', 'L.opacity', 0, 100, 1, 100)}${choice('L.blend', [['normal', 'Normal'], ['multiply', 'Multiply'], ['darken', 'Darken'], ['screen', 'Screen'], ['lighten', 'Lighten']])}
     ${check('Repeat as a pattern', 'L.fx.tile.on')}${f.tile.on ? slide('Gap', 'L.fx.tile.gap', 0, 200) + check('Brick layout', 'L.fx.tile.brick') : ''}`, l.opacity < 100 || l.blend !== 'normal' || f.tile.on));
   return `<div class="layer-head"><b>${esc(l.name)}</b><button class="icon-btn sm" data-act="duplicate" title="Duplicate" aria-label="Duplicate">${icon('duplicate', 16)}</button>
-    <button class="icon-btn sm danger" data-act="delete" title="Delete" aria-label="Delete">${icon('trash', 16)}</button><button class="icon-btn sm" data-act="stylemenu" title="More" aria-label="More options">${icon('more', 16)}</button></div>${out.join('')}`;
+    <button class="icon-btn sm danger" data-act="delete" title="Delete" aria-label="Delete">${icon('trash', 16)}</button><button class="icon-btn sm" data-menu="style" title="More" aria-label="More options">${icon('more', 16)}</button></div>${out.join('')}`;
 }
 let styleClip = null;
 
@@ -479,17 +480,19 @@ const fail = (err) => {
   console.warn(err);
   toast(err?.message || 'Something went wrong', 'danger');
 };
-async function runAction(id, button) {
-  await ACTIONS[id](E.selected(), button);
+async function runAction(id) {
+  await ACTIONS[id](E.selected());
   // Undo buttons and labels depend on the result.
   if (ui.tab === 'edit') renderPanel();
 }
 const menuItem = (id, label, ic) => ({ label, icon: ic, action: () => runAction(id).catch(fail) });
 
+/** Not an action: those draw the panel again, and the menu needs its button to shrink back into. */
+const styleMenu = (button) => openMenu(button, [
+  menuItem('copystyle', 'Copy style', 'copy'), ...(styleClip ? [menuItem('pastestyle', 'Paste style', 'paste')] : []), menuItem('tobrand', 'Save to brand library', 'store'),
+]);
+
 const ACTIONS = {
-  stylemenu: (l, b) => openMenu(b, [
-    menuItem('copystyle', 'Copy style', 'copy'), ...(styleClip ? [menuItem('pastestyle', 'Paste style', 'paste')] : []), menuItem('tobrand', 'Save to brand library', 'store'),
-  ]),
   removebg: (l) => E.removeBackground(l),
   onwhite: (l) => E.cutOutOnWhite(l),
   restorebg: (l) => E.restoreBackground(l),
@@ -653,8 +656,9 @@ async function onClick(e) {
   if (!b || b.disabled) return;
   const d = b.dataset;
   const l = E.selected();
-  if (d.act) {
-    await runAction(d.act, b);
+  if (d.menu) styleMenu(b);
+  else if (d.act) {
+    await runAction(d.act);
   } else if (d.goto) setTab(d.goto);
   else if (d.set) {
     write(d.set, JSON.parse(d.v));
