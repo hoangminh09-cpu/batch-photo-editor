@@ -162,6 +162,7 @@ button, .btn, summary { transition: scale var(--fast); }
 .hidden { display: none !important; }
 svg { flex: 0 0 auto; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+:is(.modal, .menu, .tool):focus { outline: none; } /* only where the keyboard starts, not a control */
 .tool, .selection-bar, .install-hint, .rail, .insp-tabs, .tabbar { --focus: #fff; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }

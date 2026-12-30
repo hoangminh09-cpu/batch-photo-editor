@@ -158,6 +158,12 @@ export function flush() {
   return saving;
 }
 
+/** Saves a new design, with its picture for the home screen. */
+export function saveNew() {
+  save();
+  return flush();
+}
+
 /* --------------------------------------------------------------- stage */
 const canvas = $('view');
 const stage = $('stage');

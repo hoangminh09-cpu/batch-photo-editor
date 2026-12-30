@@ -1,5 +1,5 @@
 /** Full-screen pixel tools: Fix cut-out, Retouch, Enhance and Crop. */
-import { clamp } from '../util.js';
+import { clamp, holdFocus } from '../util.js';
 import { handoff } from '../handoff.js';
 import { isTouch, keepAwake } from '../platform.js';
 import { rubberPan } from '../rubber.js';
@@ -23,6 +23,8 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
       <div class="tool-stage"><canvas></canvas><div class="tool-cursor hidden"></div></div>
       <footer class="tool-foot">${controls}</footer>`;
     el.classList.remove('hidden');
+    el.ariaLabel = title;
+    const release = holdFocus(el);
     const stage = el.querySelector('.tool-stage');
     const canvas = el.querySelector('canvas');
     const k = Math.min(1, maxView / Math.max(width, height));
@@ -61,6 +63,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
         active = null;
         el.classList.add('hidden');
         el.replaceChildren();
+        release();
         resolve(value);
       },
     };

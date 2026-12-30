@@ -208,7 +208,7 @@ async function showEditor(doc, { isNew = false, tab = 'edit' } = {}) {
   setTab(tab);
   setUrl(doc.id);
   $('saveState').textContent = 'Saved';
-  if (isNew) await sdb.put('designs', { id: doc.id, name: doc.name, doc: deepClone(doc), thumb: '', updatedAt: new Date().toISOString() }).catch(() => {});
+  if (isNew) await E.saveNew();
 }
 
 async function showHome() {
@@ -287,6 +287,12 @@ async function renderHome() {
     <p class="projects-foot"><button class="btn ghost sm" data-home="service">AI service settings</button></p></div>`;
 }
 
+/** After a menu of saved work: the list is new, so the keyboard goes back to the same button. */
+async function renderHomeAt(button) {
+  await renderHome();
+  $('home').querySelector(button)?.focus({ preventScroll: true });
+}
+
 function designMenu(anchor, id) {
   const update = async (fn, changes = true) => {
     try {
@@ -298,7 +304,7 @@ function designMenu(anchor, id) {
     } finally {
       E.letGo();
     }
-    await renderHome();
+    await renderHomeAt(`[data-dmenu="${id}"]`);
   };
   openMenu(anchor, [
     { label: 'Rename…', icon: 'edit', action: () => update(async (rec) => {
@@ -328,7 +334,7 @@ function batchMenu(anchor, id) {
     } catch (e) {
       toast(e?.message || 'That did not work', 'danger', 5000);
     }
-    await renderHome();
+    await renderHomeAt(`[data-bmenu="${id}"]`);
   };
   const name = (rec) => rec.name || 'Untitled batch';
   openMenu(anchor, [

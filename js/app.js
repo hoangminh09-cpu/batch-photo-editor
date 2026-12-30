@@ -495,11 +495,12 @@ function renderSelectionBar() {
     return;
   }
   bar.classList.remove('hidden');
-  bar.innerHTML = `<span class="sel-count"><b>${n}</b> selected</span>
+  const html = `<span class="sel-count"><b>${n}</b> selected</span>
     <button class="btn main" data-sel="apply-all" title="Give every other photo the look of the first selected one">${svgIcon('duplicate', 14)}<span>Apply to all</span></button>
     <button class="btn" data-sel="fix">${svgIcon('brush', 14)}<span>Fix cut-out</span></button>
     <button class="btn" data-sel="more" aria-haspopup="menu">${svgIcon('more', 16)}<span>More</span></button>
     <button class="btn icon" data-sel="clear" title="Clear selection (Esc)" aria-label="Clear selection">${svgIcon('close', 15)}</button>`;
+  if (html !== barHtml) bar.innerHTML = barHtml = html; // otherwise the keyboard stays on its button
 }
 
 function deleteSelected() {
@@ -599,6 +600,7 @@ function handleSelectionAction(action, btn) {
 /* ============================================================ Phone: tab bar + editor sheet */
 let selectMode = false; // taps add to / remove from the selection
 let lastSelected = 0;
+let barHtml = '';
 
 /** The one bar on phones: what the batch offers, or what the selected photos offer. */
 function updateTabbar() {
@@ -835,7 +837,22 @@ function bindPhoneGestures() {
 
 /* ============================================================ Inspector */
 let renderedTab = null;
-function renderInspector() {
+/** Draws the panel again, with the keyboard on the same control as before, or on the current tab if that is gone. */
+function keepFocus(draw) {
+  const el = document.activeElement;
+  if (!inspector.contains(el)) return draw();
+  const visible = el.matches(':focus-visible');
+  const key = (x) => [x.id, x.parentElement.dataset.group, JSON.stringify(x.dataset)].join();
+  const was = key(el);
+  draw();
+  const next = [...inspector.querySelectorAll(el.tagName)].find((x) => key(x) === was) || inspector.querySelector('.insp-tab.active') || inspector.querySelector('button');
+  next?.focus({ preventScroll: true, focusVisible: visible });
+  if (el.tagName === 'TEXTAREA' && next?.id === el.id) next.setSelectionRange(el.selectionStart, el.selectionEnd); // typing goes on in the same place
+  return undefined;
+}
+
+const renderInspector = () => keepFocus(drawInspector);
+function drawInspector() {
   if (!store.selection.size) closeEditor();
   const oldBody = $('inspBody');
   const scrollTop = oldBody && renderedTab === activeTab ? oldBody.scrollTop : 0;
@@ -880,7 +897,8 @@ function buildInspector() {
   renderInspBody();
 }
 
-function renderInspBody() {
+const renderInspBody = () => keepFocus(drawInspBody);
+function drawInspBody() {
   const body = document.getElementById('inspBody');
   if (!body) return;
   const item = store.firstSelected;
@@ -1518,15 +1536,15 @@ function openOverlay(html, { onClose = null, firm, mayClose } = {}) {
     if (e.target === backdrop && !firm?.()) activeOverlay?.requestClose();
   });
   backdrop.addEventListener('click', (e) => e.target.closest('[data-close]') && activeOverlay?.requestClose());
-  showBackdrop(modalRoot, backdrop);
-  activeOverlay = { el: backdrop, onClose, requestClose: () => (!mayClose || mayClose()) && closeOverlay() };
+  const release = showBackdrop(modalRoot, backdrop);
+  activeOverlay = { el: backdrop, release, onClose, requestClose: () => (!mayClose || mayClose()) && closeOverlay() };
   renderSelectionBar();
   return backdrop;
 }
 
 function closeOverlay() {
   if (!activeOverlay) return;
-  const { el, onClose } = activeOverlay;
+  const { el, onClose, release } = activeOverlay;
   activeOverlay = null;
   leave(el);
   try {
@@ -1535,6 +1553,7 @@ function closeOverlay() {
     /* ignore */
   }
   renderSelectionBar();
+  release(); // last, as the button may be in that bar
 }
 
 /** Ready-made sizes for the selected photos. */

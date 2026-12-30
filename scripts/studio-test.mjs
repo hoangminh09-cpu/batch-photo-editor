@@ -1199,6 +1199,127 @@ const scenarios = {
     return page;
   },
 
+  /** Dialogs, menus and Batch's panel keep the keyboard, and give it back. */
+  async keyboard() {
+    const page = await open();
+    const on = (sel) => page.evaluate((s) => document.activeElement.matches(s), sel);
+    const press = (...keys) => keys.reduce((p, k) => p.then(() => page.keyboard.press(k)), Promise.resolve());
+    /** Tabs all the way round: nothing behind the dialog may get the keyboard. */
+    const stays = async (box, name) => {
+      check(await on(`${box}, ${box} *`), `${name} should take the keyboard`);
+      const seen = new Set();
+      for (let i = 0; i < 14; i++) {
+        await press('Tab');
+        check(await on(`body, ${box} *`), `${name}: Tab reached the page behind it`);
+        seen.add(await page.evaluate(() => document.activeElement.outerHTML.slice(0, 80)));
+      }
+      check(seen.size > 3, `${name}: Tab should reach its controls`);
+    };
+    /** Opens a menu with Enter and walks through it. */
+    const walks = async (button, name) => {
+      await page.focus(button);
+      await press('Enter');
+      const items = page.locator('.menu-item:not(:disabled)');
+      const at = () => items.evaluateAll((all) => all.indexOf(document.activeElement));
+      const last = (await items.count()) - 1;
+      check((await at()) === 0, `${name}: the first item should have the keyboard`);
+      for (const [key, want] of [['ArrowUp', last], ['ArrowDown', 0], ['ArrowDown', Math.min(1, last)], ['End', last], ['Home', 0]]) {
+        await press(key);
+        check((await at()) === want, `${name}: ${key} should go to item ${want}, not ${await at()}`);
+      }
+      await press('Escape');
+      check(await on(button), `${name}: Escape should go back to the button`);
+      await press('Enter', 'Tab');
+      check(!(await page.locator('.menu:not(.leaving)').count()) && !(await on(`body, .menu *, ${button}`)), `${name}: Tab should close it and go on from the button`);
+    };
+
+    await page.begin('open');
+    const { x } = await page.layer();
+    await walks('[data-menu="style"]', 'layer menu');
+    check((await page.layer()).x === x, 'arrows in a menu should not move the layer');
+    await page.focus('#btnExport');
+    await press('Enter');
+    await stays('.modal', 'Export');
+    await press('Escape');
+    check(await on('#btnExport'), 'closing Export should go back to its button');
+    await page.focus('[data-act="crop"]');
+    await press('Enter');
+    await page.waitForSelector('#tool:not(.hidden)');
+    await stays('#tool', 'Crop');
+    await press('Escape');
+    check(!(await page.locator('[inert]:not(.leaving)').count()), 'the page should work again after Crop');
+
+    // Not edited at all, and still with its picture.
+    await page.click('#btnHome');
+    await page.waitForSelector('.project-card');
+    check(await page.locator('.project-thumb img').count(), 'a new design should have its picture on the home screen');
+    await walks('[data-dmenu]', 'design menu');
+    await page.focus('[data-dmenu]');
+    await press('Enter', 'Enter');
+    await page.waitForSelector('#askField');
+    check(await on('#askField'), 'Rename should start in its field');
+    await press('Escape');
+    await page.waitForTimeout(300); // the list is drawn again
+    check(await on('[data-dmenu]'), 'closing Rename should go back to the menu button');
+    await page.click('[data-dmenu]');
+    await page.click('.menu-item:has-text("Rename")');
+    await page.click('.modal [data-close]');
+    await page.waitForTimeout(300);
+    check(!(await on(':focus-visible')), 'a mouse should not leave a focus ring on the home screen');
+
+    await page.goto(`${base}/batch.html?new`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(3)));
+    await page.waitForFunction(() => document.querySelectorAll('.tile.has-preview:not(.processing)').length === 3);
+    await walks('.tile-menu-btn', 'photo menu');
+    await page.locator('.tile').first().press('Enter');
+    /** Presses a control of the panel, which is drawn again. It must keep the keyboard. */
+    const keeps = async (sel) => {
+      await page.focus(sel);
+      await page.evaluate(() => { document.activeElement.old = true; });
+      await press('Enter');
+      check(await page.evaluate(() => !document.activeElement.old), `${sel} should have been drawn again`);
+      check(await on(`${sel}:focus-visible`), `${sel} should keep the keyboard`);
+    };
+    await keeps('[data-preset="black"]');
+    await keeps('[data-tab="layout"]');
+    await keeps('[data-insp="size-custom"]');
+    await page.focus('#outW');
+    await page.fill('#outW', '900');
+    await press('Tab');
+    check(await on('#outH'), 'Tab should go from the width to the height');
+    await keeps('[data-tab="shadow"]');
+    await keeps('[data-v*="hard"]');
+    await page.focus('[data-p="L.fx.shadow.intensity"]');
+    await press('ArrowLeft');
+    check(await on('[data-p="L.fx.shadow.intensity"]'), 'a slider should keep the keyboard');
+    await keeps('[data-tab="layers"]');
+    await keeps('[data-insp="add-rect"]');
+    await page.focus('[data-insp="layer-delete"]');
+    await press('Enter');
+    check(await on('[data-tab="layers"]'), 'after deleting a layer, the tab should have the keyboard');
+    await page.click('[data-insp="add-text"]');
+    await page.fill('#lyText', 'abcd');
+    await press('ArrowLeft', 'ArrowLeft');
+    await page.evaluate(() => window.__rePhotoroom.store.emit({ panel: true }));
+    await page.keyboard.type('X');
+    check((await page.inputValue('#lyText')) === 'abXcd', `typing should go on in the same place: ${await page.inputValue('#lyText')}`);
+    await page.click('[data-tab="background"]');
+    await page.click('[data-preset="white"]');
+    check(!(await on(':focus-visible')), 'a mouse should not leave a focus ring');
+    await page.focus('#btnExport');
+    await press('Enter');
+    await stays('.modal', 'Batch export');
+    await press('Escape');
+    check(await on('#btnExport'), 'closing Batch export should go back to its button');
+    await page.focus('[data-sel="more"]');
+    await press('Enter', 'End', 'ArrowUp', 'Enter');
+    await page.waitForSelector('.modal');
+    await press('Escape');
+    check(await on('[data-sel="more"]'), 'closing it should go back to More');
+    return page;
+  },
+
   /** Edits show as a light over the faded photo, which then dissolves into the result. */
   async shimmer() {
     const page = await open();

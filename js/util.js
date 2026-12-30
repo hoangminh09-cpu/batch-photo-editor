@@ -20,12 +20,32 @@ export function leave(el) {
   setTimeout(() => el.remove(), 160);
 }
 
-/** Adds a dialog to the page. Following straight on another one, it takes over the dark background. */
+/**
+ * Moves the keyboard into something that covers the page, and keeps it out of what is behind.
+ * Returns a function that undoes both. Messages stay readable, and a dialog can still open on top.
+ */
+export function holdFocus(layer, target = layer) {
+  const before = document.activeElement;
+  const behind = [];
+  for (let el = layer; el !== document.body; el = el.parentElement) {
+    behind.push(...[...el.parentElement.children].filter((x) => x !== el && !x.inert && !x.matches('#modalRoot, .toasts, .busy, .matte-progress')));
+  }
+  for (const el of behind) el.inert = true;
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  return () => {
+    for (const el of behind) el.inert = false;
+    before?.focus({ preventScroll: true });
+  };
+}
+
+/** Adds a dialog to the page. Following straight on another one, it takes over the dark background. Returns what holdFocus() does. */
 export function showBackdrop(root, backdrop) {
   const old = root.querySelector('.leaving');
   if (old) backdrop.classList.add('swap');
   old?.remove();
   root.append(backdrop);
+  return holdFocus(root, backdrop.querySelector('.modal'));
 }
 
 /** A dialog with a title and a cross. Everything marked data-close closes it. */

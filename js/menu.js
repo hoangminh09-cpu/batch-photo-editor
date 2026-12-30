@@ -6,6 +6,7 @@ const EDGE = 8; // px kept free around the screen
 const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
 let open = null; // { menu, anchor, rest }: rest is the box where the menu settles
+let byKeyboard = false; // how the last button was pressed
 let pressed = null; // the button whose press just closed its menu, so the click that follows does not reopen it
 
 function boxOf(button) {
@@ -33,6 +34,8 @@ function shape(menu, box, rest) {
   Object.assign(menu.style, px({ left: box.left, top: box.top, width: box.width, height: box.height }), { borderRadius: box.radius });
   Object.assign(menu.firstChild.style, px({ left: rest.left - box.left, top: rest.top - box.top, width: rest.width }));
 }
+
+const itemsOf = (menu) => [...menu.querySelectorAll('.menu-item:not(:disabled)')];
 
 /** Runs `then` once the menu has stopped moving. */
 const settled = (menu, then) => Promise.allSettled(menu.getAnimations().map((a) => a.finished)).then(then);
@@ -69,7 +72,9 @@ export function openMenu(anchor, items) {
     };
     list.append(b);
   }
+  menu.tabIndex = -1;
   document.body.append(menu);
+  anchor.ariaExpanded = 'true';
   const from = boxOf(anchor);
   const rest = restBox(menu, from);
   open = { menu, anchor, rest };
@@ -79,6 +84,7 @@ export function openMenu(anchor, items) {
   menu.classList.add('moving');
   menu.classList.remove('small');
   shape(menu, rest, rest);
+  (byKeyboard && itemsOf(menu)[0] || menu).focus({ preventScroll: true });
   settled(menu, () => {
     if (open?.menu !== menu) return;
     menu.classList.remove('moving');
@@ -91,6 +97,8 @@ export function closeMenu() {
   if (!open) return false;
   const { menu, anchor, rest } = open;
   open = null;
+  anchor.ariaExpanded = 'false';
+  if (menu.contains(document.activeElement)) anchor.focus({ preventScroll: true });
   menu.inert = true;
   if (!menu.classList.contains('moving')) {
     menu.style.height = `${menu.offsetHeight}px`;
@@ -104,6 +112,7 @@ export function closeMenu() {
 }
 
 document.addEventListener('pointerdown', (e) => {
+  byKeyboard = false;
   pressed = null;
   if (!open || open.menu.contains(e.target)) return;
   if (open.anchor.contains(e.target)) pressed = open.anchor;
@@ -111,6 +120,21 @@ document.addEventListener('pointerdown', (e) => {
 }, true);
 
 document.addEventListener('keydown', (e) => {
+  byKeyboard = true;
   pressed = null;
-  if (e.key === 'Escape' && closeMenu()) e.stopPropagation();
+  if (!open) return;
+  if (e.key === 'Escape') {
+    closeMenu();
+    e.stopPropagation();
+    return;
+  }
+  if (e.key === 'Tab') closeMenu(); // the button has the keyboard again, so Tab goes on from there
+  if (!open) return;
+  const items = itemsOf(open.menu);
+  const at = items.indexOf(document.activeElement);
+  const to = { ArrowDown: at + 1, ArrowUp: Math.max(at, 0) - 1, Home: 0, End: -1 }[e.key];
+  if (to === undefined) return;
+  e.preventDefault();
+  e.stopPropagation(); // arrows also move layers
+  items.at(to % items.length)?.focus();
 }, true);

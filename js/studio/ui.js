@@ -27,17 +27,17 @@ export function openModal(title, body, { foot = '', wide = false, onClose, firm,
   const back = document.createElement('div');
   back.className = 'modal-backdrop';
   back.innerHTML = dialogHtml(title, body, foot, wide);
-  const before = document.activeElement;
+  let release;
   modalClose = () => {
     if (mayClose && !mayClose()) return;
     modalClose = null;
     leave(back);
-    before?.focus?.();
+    release();
     onClose?.();
   };
   back.addEventListener('pointerdown', (e) => e.target === back && !firm?.() && closeModal());
   back.addEventListener('click', (e) => e.target.closest('[data-close]') && closeModal());
-  showBackdrop($('modalRoot'), back);
+  release = showBackdrop($('modalRoot'), back);
   return back;
 }
 
@@ -55,6 +55,7 @@ export function askText(title, label, initial = '', confirm = 'Save') {
     };
     el.querySelector('#askOk').onclick = ok;
     field.onkeydown = (e) => e.key === 'Enter' && ok();
+    field.focus();
     field.select();
   });
 }
