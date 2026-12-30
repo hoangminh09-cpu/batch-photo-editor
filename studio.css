@@ -13,7 +13,7 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 .home-inner { max-width: 1160px; margin: 0 auto; }
 .home-title { font-size: var(--text-lg); letter-spacing: -0.01em; margin: 44px 0 14px; }
 .home-tools, .more-tools > div { display: grid; grid-template-columns: repeat(3, 1fr); column-gap: 24px; }
-.home-tool { display: grid; align-content: start; text-align: left; padding: 14px 0 16px; border: 0; border-top: 1px solid var(--line-strong); background: none; color: var(--ink); text-decoration: none; transition: border-color var(--fast), box-shadow var(--fast), opacity var(--fast); }
+.home-tool { display: grid; align-content: start; text-align: left; padding: 14px 0 16px; border: 0; border-top: 1px solid transparent; background: none; color: var(--ink); text-decoration: none; transition: border-color var(--fast), box-shadow var(--fast), opacity var(--fast); }
 @media (hover: hover) { /* a tap would leave the line on */
   .home-tool:hover, .tools-toggle:hover { border-color: var(--accent); box-shadow: inset 0 2px 0 var(--accent); }
 }
@@ -31,7 +31,7 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 @media (pointer: coarse) and (max-width: 560px), (pointer: coarse) and (max-height: 560px) {
   .home-tool:active .tool-face { scale: calc(1 - 0.08 * var(--move)); opacity: 0.6; transition-delay: 0.05s; /* not when a scroll starts here */ }
 }
-.tools-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0; border: 0; border-top: 1px solid var(--line-strong); background: none; color: var(--ink); font-size: var(--text-md); font-weight: 700; transition: border-color var(--fast), box-shadow var(--fast); }
+.tools-toggle { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 0; border: 0; border-top: 1px solid transparent; background: none; color: var(--ink); font-size: var(--text-md); font-weight: 700; transition: border-color var(--fast), box-shadow var(--fast); }
 .tools-toggle svg { flex: none; color: var(--muted); transition: rotate 0.22s var(--glide), scale var(--fast); }
 .all .tools-toggle svg { rotate: 180deg; }
 .tool-face { display: grid; grid-template-columns: 24px 1fr; column-gap: 14px; row-gap: 1px; }
