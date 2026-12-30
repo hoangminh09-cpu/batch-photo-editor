@@ -2139,6 +2139,36 @@ const scenarios = {
     return plain;
   },
 
+  /** A fast graphics card enhances large photos at their full size, a slow one a reduced copy. */
+  async enhanceLimit() {
+    for (const [ms, tiles] of [[1, 48], [1e6, 35]]) {
+      const page = await open({ viewport: { width: 1366, height: 820 }, serviceWorkers: 'block' });
+      page.errors = []; // the blocked service worker
+      await page.route('**/enhance-worker.js', async (route) => {
+        const js = await readFile('js/studio/enhance-worker.js', 'utf8');
+        check(js.includes('ms: performance.now() - began'), 'enhance-worker.js changed');
+        await route.fulfill({ body: js.replace('ms: performance.now() - began', `ms: ${ms}`), contentType: 'text/javascript' });
+      });
+      const got = await page.evaluate(async () => {
+        const a = await navigator.gpu?.requestAdapter();
+        if (!a || (a.info?.isFallbackAdapter ?? a.isFallbackAdapter)) return null;
+        const { enhancePhoto } = await import('./js/studio/enhance.js');
+        const { makeCanvas } = await import('./js/studio/fx.js');
+        let total;
+        await enhancePhoto(makeCanvas(1200, 900), makeCanvas(2048, 1536), (p) => (total = p.total), new AbortController().signal);
+        return total;
+      });
+      if (got === null) {
+        console.log('  enhanceLimit skipped: no graphics card here');
+        page.errors = [];
+        return page;
+      }
+      check(got === tiles, `${got} tiles instead of ${tiles} at ${ms} ms each`);
+      if (ms > 1) return page;
+      await page.context().close();
+    }
+  },
+
   /** AI enhance: better than resampling, no seams, keeps transparency, can be cancelled. */
   async aiEnhance() {
     const page = await open();

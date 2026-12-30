@@ -335,7 +335,7 @@ Point it at your own backend / image-generation API, return the same shape, and 
 - **The photo editor removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Fix cut-out* to erase the rest.
 - **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.
 - **Retouching an enhanced photo in Batch makes the enhancement permanent.** Undo still takes it back; *Remove enhancement* does not.
-- **Enhance redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo, so a large batch can take hours. In Batch, each enhanced photo is saved beside its original and needs more storage. Large photos are reduced to 0.8 megapixels for the model, so it helps sharp ones little.
+- **Enhance redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo, so a large batch can take hours. In Batch, each enhanced photo is saved beside its original and needs more storage. Without a graphics card, large photos are reduced to 0.8 megapixels for the model, which can garble small text. With one, they keep as many pixels as it can do in about 20 seconds.
 - **Larger sizes in Batch export are resampled,** not AI super-resolution; the export dialog says so.
 - **Data lives in this browser only.** Clearing site data removes projects; there is no cloud sync or account.
 

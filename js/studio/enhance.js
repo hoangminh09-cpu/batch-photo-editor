@@ -11,15 +11,17 @@ import { copyCanvas, makeCanvas } from './fx.js';
 const WORKER = new URL('./enhance-worker.js', import.meta.url);
 const TILE = 192;
 const PAD = 16;
-const MAX_INPUT = 0.8e6; // pixels: more takes minutes on a phone
+const MIN_LIMIT = 0.8e6; // pixels: without a graphics card, more takes minutes on a phone
+const GPU_MS = 20000; // a graphics card gets as many pixels as it can do in about this time
 const INNER = TILE - 2 * PAD;
 const GOAL = 2048;
 let gpu = true; // use the graphics card, until it turns out that this device cannot
+let limit = MIN_LIMIT; // larger photos are reduced to this many pixels first, which can garble small text
 
 /** Already so large that it keeps its size. Enhance then adds little. */
 export const isLarge = (w, h) => Math.max(w, h) >= GOAL;
 
-const shrink = (w, h) => Math.min(1, Math.sqrt(MAX_INPUT / (w * h)));
+const shrink = (w, h) => Math.min(1, Math.sqrt(limit / (w * h)));
 /** How much work a photo of this size is. */
 export const tileCount = (w, h) => {
   const s = shrink(w, h);
@@ -92,6 +94,13 @@ export async function enhancePhoto(src, out, onProgress, signal) {
 
 async function enhance(workers, most, src, out, onProgress, signal) {
   releaseModel(); // phones cannot hold both models
+  if (!workers.length) {
+    const first = openWorker(WORKER, signal, (download) => onProgress({ download }));
+    workers.push(first);
+    const ready = await first.request({ start: true, gpu }); // alone: it downloads the files for all
+    gpu = ready.gpu;
+    limit = gpu ? Math.max(MIN_LIMIT, (GPU_MS / ready.ms) * INNER ** 2) : MIN_LIMIT;
+  }
   const s = shrink(src.width, src.height);
   const input = copyCanvas(src, src.width * s, src.height * s);
   const tile = makeCanvas(TILE * 4, TILE * 4);
@@ -135,11 +144,6 @@ async function enhance(workers, most, src, out, onProgress, signal) {
         onProgress({ done, total, left: ((performance.now() - began) / 1000 / done) * (total - done) });
       }
     };
-    if (!workers.length) {
-      const first = openWorker(WORKER, signal, (download) => onProgress({ download }));
-      workers.push(first);
-      ({ gpu } = await first.request({ start: true, gpu })); // alone: it downloads the files for all
-    }
     // One worker is enough for the graphics card or with threads (see model-loader.js). Otherwise whole tiles run side by side.
     // Do not mix the two: with the headers for threads, Safari blocks workers that start at the same time.
     const count = gpu || self.crossOriginIsolated ? 1 : Math.min(total, Math.max(1, Math.min(most, Math.floor((navigator.hardwareConcurrency || 2) / 2))));

@@ -78,7 +78,7 @@ async function checkGpu() {
   if (!(off / v.length < 0.05)) throw new Error('GPU'); // also when it is not a number
 }
 
-/** Resolves to whether the graphics card does the work. tryGpu: false after it has failed. */
+/** Resolves to { gpu, ms }: whether the graphics card does the work, and its time for one tile. tryGpu: false after it has failed. */
 async function start(tryGpu) {
   const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
   const found = adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter); // that one is only software
@@ -94,14 +94,16 @@ async function start(tryGpu) {
         lost = true;
         self.postMessage({ error: 'GPU' });
       });
-      return true;
+      const began = performance.now();
+      await run({ rgba: new Uint8ClampedArray(192 * 192 * 4), w: 192, h: 192 });
+      return { gpu: true, ms: performance.now() - began };
     } catch (e) {
       if (e.message === 'DOWNLOAD') throw e;
       console.info('Enhance cannot use the graphics card:', e.message);
     }
   }
   await open('wasm');
-  return false;
+  return { gpu: false };
 }
 
 /** RGBA pixels in, RGBA pixels four times as wide and high out. */
@@ -120,7 +122,7 @@ async function run({ rgba, w, h }) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.start) {
-      self.postMessage({ gpu: await start(data.gpu) });
+      self.postMessage(await start(data.gpu));
     } else {
       if (lost) throw new Error('GPU');
       const rgba = await run(data);
