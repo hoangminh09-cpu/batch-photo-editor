@@ -222,7 +222,7 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 
 ### Notes for GitHub Pages
 
-- No build step and nothing loaded from other sites. Text uses the device's own Helvetica, or Arial or Roboto where there is none. `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
+- No build step and nothing loaded from other sites. Text uses the device's own system font, such as San Francisco, Segoe UI or Roboto. `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
 - All links are relative (`./styles.css`, `./js/app.js`, …), so the app works under `https://<user>.github.io/<repo>/` as well as a custom domain.
 - The app writes only to browser-local storage (IndexedDB + a little `localStorage`), so each visitor has their own private projects.
 - The `?projectId=` deep link is a query string on `batch.html`, so no SPA 404 fallback is needed.
@@ -237,7 +237,7 @@ re-photoroom/
 ├── index.html, studio.css   Home screen and photo editor (loads ./js/studio/main.js)
 ├── batch.html          Batch (loads ./js/app.js)
 ├── studio.html         Sends old links to index.html
-├── styles.css          Neutral light theme and Batch layout, incl. phones
+├── styles.css          Light and dark theme, the glass controls, and Batch layout, incl. phones
 ├── tool.css            Full-screen photo tools, used by both pages
 ├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
 ├── native/bridge.js    Native features for the mobile apps
@@ -267,6 +267,7 @@ re-photoroom/
     ├── fix-cutout.js   Opens the cut-out editor from Batch
     ├── model-loader.js   Downloads and starts models, for the workers
     ├── ai.js           Offline procedural background generator (+ swap point for a real API)
+    ├── glass.js        Lens of the glass controls (Chromium only), and the tab bar that shrinks on scroll
     ├── platform.js     Web / phone / native differences: save, share, haptics
     ├── zip.js          Minimal ZIP writer (store mode, CRC32) — no dependencies
     ├── db.js           IndexedDB wrapper (projects + binary blobs)

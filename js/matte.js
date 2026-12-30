@@ -3,6 +3,7 @@
  * large download, runs one photo at a time, and falls back to a small model on
  * devices that cannot hold the large one.
  */
+import { bend } from './glass.js';
 import { MODELS, RUNTIME } from './matte-models.js';
 import { isNative } from './platform.js';
 import { leave } from './util.js';
@@ -78,6 +79,7 @@ function ask() {
       done(picked);
     });
     el.showModal();
+    bend(el);
   });
   return asking;
 }

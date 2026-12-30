@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1c1c1c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#f0f0f0" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="Product photo editor: cut-outs, backgrounds, shadows, retouch, resize, templates, video and batch editing, in your browser." />
     <title>re:Photoroom</title>
     <!-- Batch used to live at this address. Old links to a project still work. -->
@@ -19,17 +19,21 @@
   </head>
   <body data-view="home">
     <header class="topbar">
-      <button class="icon-btn editor-only" id="btnHome" title="Home" aria-label="Home"></button>
-      <span class="brand home-only">
+      <button class="icon-btn bar-glass editor-only" id="btnHome" title="Home" aria-label="Home"></button>
+      <span class="brand bar-glass home-only">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></span>
         <span class="brand-text">re:Photoroom</span>
       </span>
-      <input id="docName" class="project-name editor-only" maxlength="80" aria-label="Design name" autocomplete="off" spellcheck="false" />
-      <span id="saveState" class="save-state editor-only" role="status">Saved</span>
+      <div class="project-title-wrap bar-glass editor-only">
+        <input id="docName" class="project-name" maxlength="80" aria-label="Design name" autocomplete="off" spellcheck="false" />
+        <span id="saveState" class="save-state" role="status">Saved</span>
+      </div>
       <div class="topbar-actions editor-only">
-        <button class="icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
-        <button class="icon-btn" id="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
-        <div class="photo-nav" role="group" aria-label="Photos of this batch">
+        <div class="bar-glass" role="group" aria-label="Undo and redo">
+          <button class="icon-btn" id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo" disabled></button>
+          <button class="icon-btn" id="btnRedo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo" disabled></button>
+        </div>
+        <div class="photo-nav bar-glass" role="group" aria-label="Photos of this batch">
           <button class="icon-btn" id="btnPrev" title="Previous photo" aria-label="Previous photo"></button>
           <span id="photoCount" role="status"></span>
           <button class="icon-btn" id="btnNext" title="Next photo" aria-label="Next photo"></button>
@@ -58,7 +62,7 @@
           </div>
         </div>
         <div class="stage-tools">
-          <button class="icon-btn sm" id="btnZoomOut" aria-label="Zoom out"></button><button id="zoomLabel" title="Fit to screen">100%</button><button class="icon-btn sm" id="btnZoomIn" aria-label="Zoom in"></button>
+          <button class="icon-btn" id="btnZoomOut" aria-label="Zoom out"></button><button id="zoomLabel" title="Fit to screen">100%</button><button class="icon-btn" id="btnZoomIn" aria-label="Zoom in"></button>
         </div>
       </section>
     </main>

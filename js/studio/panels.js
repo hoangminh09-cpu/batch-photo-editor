@@ -15,6 +15,7 @@ import { MOTIONS, drawFrame, recordVideo, videoType } from './video.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
 import { $, askConfirm, askText, busy, closeModal, esc, icon, openModal, pickFiles, toast } from './ui.js';
+import { shrinkOnScroll } from '../glass.js';
 import { openMenu } from '../menu.js';
 
 const { ed } = E;
@@ -708,11 +709,16 @@ export function focusText() {
 }
 
 export function bindPanels() {
-  // A phone held upright has the floating glass bar, see styles.css. Everything else keeps the solid one.
+  // Glass at the bottom of a phone held upright, or at the left of a computer. A phone on its side has a solid bar.
   const upright = window.matchMedia('(max-width: 899px) and (orientation: portrait)');
-  const shape = () => rail.classList.toggle('glass-bar', upright.matches);
-  upright.addEventListener('change', shape);
+  const wide = window.matchMedia('(min-width: 900px)');
+  const shape = () => {
+    rail.classList.toggle('glass-bar', upright.matches);
+    rail.classList.toggle('glass-rail', wide.matches);
+  };
+  for (const query of [upright, wide]) query.addEventListener('change', shape);
   shape();
+  shrinkOnScroll(panel, rail);
   rail.style.setProperty('--n', TABS.length);
   rail.addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab]');

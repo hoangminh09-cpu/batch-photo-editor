@@ -13,6 +13,14 @@ export const debounce = (fn, ms) => {
 
 export const deepClone = (o) => (o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
+/** The part of an element inside its padding: what the bars that float over it leave free. */
+export function roomIn(el) {
+  const r = el.getBoundingClientRect();
+  const css = getComputedStyle(el);
+  const [top, right, bottom, left] = ['Top', 'Right', 'Bottom', 'Left'].map((side) => parseFloat(css[`padding${side}`]));
+  return { left: r.left + left, top: r.top + top, width: r.width - left - right, height: r.height - top - bottom };
+}
+
 /** Fades an element out (.leaving in the CSS), then removes it. It takes no taps or focus meanwhile. */
 export function leave(el) {
   el.inert = true;

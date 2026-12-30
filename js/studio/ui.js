@@ -1,5 +1,6 @@
 /** Toasts, dialogs and file pickers for the Studio page. */
 import { dialogHtml, escapeHtml, leave, showBackdrop, svgIcon } from '../util.js';
+import { bend } from '../glass.js';
 import { isIOS } from '../platform.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -38,6 +39,7 @@ export function openModal(title, body, { foot = '', wide = false, onClose, firm,
   back.addEventListener('pointerdown', (e) => e.target === back && !firm?.() && closeModal());
   back.addEventListener('click', (e) => e.target.closest('[data-close]') && closeModal());
   release = showBackdrop($('modalRoot'), back);
+  bend(back.firstElementChild);
   return back;
 }
 

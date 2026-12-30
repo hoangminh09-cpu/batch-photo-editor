@@ -1,4 +1,5 @@
 /** The dropdown menu of both pages. It grows out of its button, settles beside it, and shrinks back into it. */
+import { bend } from './glass.js';
 import { escapeHtml, svgIcon } from './util.js';
 
 const GAP = 6; // px between the button and the menu. Covering it would put an item under the finger.
@@ -15,15 +16,23 @@ function boxOf(button) {
   return { left: r.left + (r.width - width) / 2, top: r.top + (r.height - height) / 2, width, height, radius: getComputedStyle(button).borderRadius };
 }
 
-function restBox(menu, from) {
-  const r = menu.getBoundingClientRect();
-  const width = Math.ceil(r.width);
+function restBox(menu, from, anchor) {
+  const { width: w, height: full } = menu.getBoundingClientRect();
+  const width = Math.ceil(w);
   const below = from.top + from.height + GAP;
+  // The floating bars are glass too, so the menu stays between them, and scrolls if it has to.
+  const edge = (sel) => [...document.querySelectorAll(sel)].find((el) => el.offsetWidth && !el.contains(anchor))?.getBoundingClientRect();
+  let floor = (edge('.glass-bar, .selection-bar')?.top ?? innerHeight) - EDGE;
+  let ceiling = (edge('.topbar .bar-glass')?.bottom ?? 0) + EDGE;
+  const room = () => Math.max(floor - below, from.top - GAP - ceiling);
+  if (room() < Math.min(full, 260)) [floor, ceiling] = [innerHeight - EDGE, EDGE]; // a phone on its side: over the bars after all
+  const height = Math.min(full, Math.max(room(), 260));
+  menu.style.maxHeight = `${height}px`;
   return {
     left: Math.round(Math.max(EDGE, Math.min(innerWidth - width - EDGE, from.left + from.width - width))),
-    top: Math.round(below + r.height <= innerHeight - EDGE ? below : Math.max(EDGE, from.top - r.height - GAP)),
+    top: Math.round(below + height <= floor ? below : Math.max(EDGE, from.top - height - GAP)),
     width,
-    height: r.height,
+    height,
     radius: '',
   };
 }
@@ -76,7 +85,7 @@ export function openMenu(anchor, items) {
   document.body.append(menu);
   anchor.ariaExpanded = 'true';
   const from = boxOf(anchor);
-  const rest = restBox(menu, from);
+  const rest = restBox(menu, from, anchor);
   open = { menu, anchor, rest };
   menu.classList.add('small');
   shape(menu, from, rest);
@@ -89,6 +98,7 @@ export function openMenu(anchor, items) {
     if (open?.menu !== menu) return;
     menu.classList.remove('moving');
     menu.style.height = ''; // after turning the phone it must still fit
+    bend(menu);
   });
 }
 

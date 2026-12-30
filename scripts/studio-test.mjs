@@ -163,7 +163,7 @@ async function pulling(page) {
   return { cdp, touch, band, at, settle, pull, scroll };
 }
 
-/** For the press scenarios: holds down every button on screen, and checks that each shrinks to 97%. */
+/** For the press scenarios: holds down every button on screen, and checks that each shrinks to 97%, or swells to 105% on glass. */
 function pressing(page) {
   const seen = new Set();
   const all = async (where, want = 0.97) => {
@@ -187,7 +187,8 @@ function pressing(page) {
       const name = (b) => b.className.replace(/\b(active|hot|held)\b/g, '').trim() || b.id || `${b.parentElement.className} ${b.localName}`;
       const bad = shown.filter((b, i) => {
         const st = getComputedStyle(faces[i]);
-        return Math.abs((+st.scale || 1) - size) > 0.001 || (size < 1 && !/scale/.test(st.transitionProperty));
+        const onGlass = b.matches(':is(.glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools) *, .bar-glass');
+        return Math.abs((+st.scale || 1) - (size < 1 && onGlass ? 1.05 : size)) > 0.001 || (size < 1 && !/scale/.test(st.transitionProperty));
       });
       const res = [shown.map(name), bad.map(name)];
       await hold(false);
@@ -1555,7 +1556,7 @@ const scenarios = {
     for (const n of ['tool-btn', 'swatch-btn', 'insp-tab', 'menu-item', 'tile-check', 'tile-menu-btn', 'icon-btn']) check([...seen].some((x) => x.includes(n)), `never pressed: ${n}`);
     return page;
   },
-  /** The floating glass bar of phones: it hides nothing, its pill follows, and its labels stay readable on white. */
+  /** Glass: the bar of phones hides nothing and its pill follows, text on it stays readable over anything, it never lies on other glass, and it is easy to hit. */
   async glassBar() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
     const page = await open({ ...pixel, viewport: { width: 360, height: 700 }, colorScheme: 'light' });
@@ -1574,14 +1575,13 @@ const scenarios = {
         tight: labels.some((l, i) => l.left < (i ? labels[i - 1].right + 2 : r.left + 8) || l.right > r.right - 8),
       };
     }, sel);
-    /** The lowest contrast of the labels, with plain white behind the bar. */
-    const contrast = async (sel) => {
-      await page.addStyleTag({ content: '.white-behind::after { content: ""; position: fixed; inset: 0; z-index: 29; background: #fff; } .white-behind .glass-bar button { opacity: 0; }' });
+    /** The lowest contrast of the labels, with this colour behind the bar. */
+    const contrastOver = async (sel, colour) => {
       const marks = await page.locator(`${sel} button`).evaluateAll((l) => l.map((b) => { const r = b.lastElementChild.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 1, ink: getComputedStyle(b).color }; }));
-      await page.evaluate(() => document.body.classList.add('white-behind'));
-      await page.waitForTimeout(250);
+      const plate = await page.addStyleTag({ content: `body::after { content: ""; position: fixed; inset: 0; z-index: 29; background: ${colour}; } .glass-bar button { opacity: 0; }` });
+      await page.waitForTimeout(60);
       const shot = (await page.screenshot({ scale: 'css' })).toString('base64');
-      await page.evaluate(() => document.body.classList.remove('white-behind'));
+      await plate.evaluate((el) => el.remove());
       return page.evaluate(async ([data, list]) => {
         const img = new Image();
         img.src = `data:image/png;base64,${data}`;
@@ -1595,9 +1595,37 @@ const scenarios = {
         }));
       }, [shot, marks]);
     };
+    /** Labels must reach 4.5:1 over the hardest backgrounds, in light and dark. */
+    const readable = async (sel) => {
+      for (const scheme of ['light', 'dark']) {
+        await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }, { name: 'prefers-color-scheme', value: scheme }] });
+        await page.waitForTimeout(400);
+        for (const colour of ['#fff', '#000', '#00f', '#ff0', '#808080']) {
+          const least = await contrastOver(sel, colour);
+          check(least >= 4.5, `${sel} over ${colour}, ${scheme}: ${least.toFixed(2)}`);
+        }
+      }
+      await clear('no-preference');
+    };
+    /** No glass on other glass, and every control on it at least 44 px. */
+    const wellPlaced = async (where, p = page) => {
+      const [stacked, small] = await p.evaluate(async () => {
+        await Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished));
+        const glass = [...document.querySelectorAll('body *')].filter((el) => getComputedStyle(el).backdropFilter !== 'none' && el.offsetWidth && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+        const name = (el) => el.id || el.className;
+        const over = (a, b) => { const [r, s] = [a, b].map((el) => el.getBoundingClientRect()); return r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1; };
+        const buttons = glass.filter((el) => !el.matches('.menu, .modal')).flatMap((el) => (el.matches('button, a') ? [el] : [...el.querySelectorAll('button')])).filter((b) => b.offsetWidth);
+        return [
+          glass.flatMap((a, i) => glass.slice(i + 1).filter((b) => over(a, b)).map((b) => `${name(a)} and ${name(b)}`)),
+          buttons.filter((b) => b.offsetWidth < 44 || b.offsetHeight < 44).map((b) => `${name(b)} ${b.offsetWidth}x${b.offsetHeight}`),
+        ];
+      });
+      check(!stacked.length, `${where}: glass on glass: ${stacked}`);
+      check(!small.length, `${where}: too small to tap: ${small}`);
+    };
     const floats = async (where, sel) => {
       const b = await bar(sel);
-      check(b.left >= 12 && Math.abs(b.left - b.right) < 1 && b.under >= 12 && b.filter.includes('blur'), `${where}: the bar should float: ${JSON.stringify(b)}`);
+      check(b.left >= 12 && Math.abs(b.left - b.right) < 1 && b.under >= 12 && b.filter !== 'none', `${where}: the bar should float: ${JSON.stringify(b)}`);
       check(b.shown && b.off < 1 && !b.tight, `${where}: the pill or the labels are off: ${JSON.stringify(b)}`);
       return b;
     };
@@ -1607,14 +1635,30 @@ const scenarios = {
     await page.evaluate(() => { window.first = document.querySelector('#rail button'); });
     for (const t of ['background', 'insert', 'more', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
       await page.tab(t);
-      await page.waitForTimeout(450); // the pill slides
+      await page.waitForTimeout(600); // the pill slides, and the bar may have to grow again
       const b = await floats(t, '#rail');
       const last = await page.evaluate(() => { const p = document.querySelector('#panel'); p.scrollTop = p.scrollHeight; return p.lastElementChild.getBoundingClientRect().bottom; });
       check(last <= b.top, `${t}: the bar covers the end of the panel (${last} > ${b.top})`);
     }
     check(await page.evaluate(() => window.first === document.querySelector('#rail button')), 'the buttons should stay, or the pill cannot slide');
-    let least = await contrast('#rail');
-    check(least >= 4.5, `editor labels over white: ${least.toFixed(2)}`);
+    // It shrinks to its icons on the way down, and grows on the way up.
+    const wheel = (by) => page.evaluate((y) => { document.querySelector('#panel').scrollTop += y; }, by);
+    const width = async () => { await page.waitForTimeout(600); return (await page.locator('#rail').boundingBox()).width; };
+    await wheel(-9999);
+    const full = await width();
+    await wheel(120);
+    const compact = await width();
+    check(compact < full - 15 && await page.isHidden('#rail.compact span'), `the bar should shrink: ${full} to ${compact}`);
+    await wellPlaced('shrunk bar');
+    await wheel(-30);
+    check(Math.abs(await width() - full) < 1, 'the bar should grow again on the way up');
+    await wheel(120);
+    await page.keyboard.press('Tab');
+    await page.locator('#rail button').first().focus();
+    check(Math.abs(await width() - full) < 1, 'the bar should grow for the keyboard');
+    await page.evaluate(() => document.activeElement.blur());
+    await readable('#rail');
+    await wellPlaced('editor');
     await page.shot('glass-editor');
     await clear('reduce');
     check((await bar('#rail')).filter === 'none', 'less transparency should give a solid bar');
@@ -1634,12 +1678,14 @@ const scenarios = {
     check(end <= top, `the bar covers the last photo (${end} > ${top})`);
 
     // The boxes that float over the page are glass too. A dialog fades by itself: a fading parent would switch its blur off.
-    const glass = (sel) => page.evaluate((s) => { const el = document.querySelector(s); return getComputedStyle(el).backdropFilter.includes('blur') && getComputedStyle(el.parentElement).opacity === '1'; }, sel);
+    const glass = (sel) => page.evaluate((s) => { const el = document.querySelector(s); return /blur|url/.test(getComputedStyle(el).backdropFilter) && getComputedStyle(el.parentElement).opacity === '1'; }, sel);
     await page.tap('[data-tabbar="export"]');
     check(await glass('.modal'), 'a dialog should be glass, also while it fades in');
+    await wellPlaced('dialog');
     await page.keyboard.press('Escape');
-    await page.evaluate(async () => (await import('./js/menu.js')).openMenu(document.querySelector('.topbar button'), [{ label: 'One', icon: 'close', action() {} }]));
+    await page.evaluate(async () => (await import('./js/menu.js')).openMenu(document.querySelector('#btnUndo'), [{ label: 'One', icon: 'close', action() {} }]));
     check(await glass('.menu'), 'a menu should be glass');
+    await wellPlaced('menu');
     await clear('reduce');
     check(!(await glass('.menu')), 'less transparency should give a solid menu');
     await clear('no-preference');
@@ -1649,9 +1695,25 @@ const scenarios = {
     check(!(await bar('#tabbar')).shown, 'no pill until a photo is selected');
     await page.locator('.tile').last().tap();
     await floats('photo selected', '#tabbar');
-    least = await contrast('#tabbar');
-    check(least >= 4.5, `batch labels over white: ${least.toFixed(2)}`);
+    await readable('#tabbar');
+    await wellPlaced('photo selected');
     await page.shot('glass-batch');
+    // The menu of the last photo must not lie on the bar.
+    await page.tap('#btnSelClose');
+    await page.locator('.tile-menu-btn').last().tap();
+    await wellPlaced('menu of the last photo');
+    await page.keyboard.press('Escape');
+
+    const desk = await open();
+    await desk.begin('shadows', 0);
+    await wellPlaced('computer, editor', desk);
+    await desk.click('#btnExport');
+    await wellPlaced('computer, dialog', desk);
+    await batchOf(desk, 6);
+    await desk.locator('.tile').first().click();
+    await wellPlaced('computer, batch', desk);
+    check(!desk.errors.length, `console: ${desk.errors.join(' | ')}`);
+    await desk.context().close();
     return page;
   },
   /** Menus grow out of their button, settle beside it and shrink back into it. */
@@ -1763,7 +1825,7 @@ const scenarios = {
     const page = await open(pixel);
     await page.shot('phone-home');
     await page.fits('phone home');
-    const top = async (where, light = 'rgb(255, 255, 255)', dark = 'rgb(28, 28, 28)') => {
+    const top = async (where, light = 'rgb(240, 240, 240)', dark = 'rgb(18, 18, 18)') => {
       for (const [colorScheme, colour] of [['dark', dark], ['light', light]]) {
         await page.emulateMedia({ colorScheme });
         const got = await page.evaluate(topEdge);
@@ -2037,7 +2099,7 @@ const scenarios = {
     // The mouse pulls the canvas too, and a wheel still stops at the end.
     const desk = await open();
     await desk.begin('remove', 3);
-    const d = await desk.locator('#stage').boundingBox();
+    const d = await desk.evaluate(async () => { const { left: x, top: y } = (await import('./js/util.js')).roomIn(document.querySelector('#stage')); return { x, y }; }); // clear of the bars
     const where = () => desk.evaluate(() => { const r = document.querySelector('#frame').getBoundingClientRect(); return [r.left, r.top]; });
     await desk.mouse.move(d.x + 8, d.y + 8);
     for (let i = 0; i < 4; i++) await desk.mouse.wheel(-2000, 0);

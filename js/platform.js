@@ -3,6 +3,7 @@
  * the Android / iOS apps. `window.NativeBridge` only exists in the apps: it is
  * bundled from native/bridge.js by scripts/build-web.mjs.
  */
+import { bend } from './glass.js';
 import { host } from './host.js';
 import { rubberLists } from './rubber.js';
 import { downloadBlob } from './util.js';
@@ -71,6 +72,8 @@ export async function keepAwake() {
 export function setupPlatform() {
   if (isTouch) document.addEventListener('touchstart', () => {}, { passive: true }); // without it, iPhone Safari shows no pressed state
   if (!isIOS) rubberLists();
+  // Phones bend only the bar at the bottom, menus and dialogs, to stay smooth.
+  for (const el of document.querySelectorAll(isTouch ? '.glass-bar, .rail' : '.rail, .bar-glass, .stage-tools')) bend(el);
   // Light and dark swap at once, instead of some parts fading behind the rest.
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
     const style = document.createElement('style');

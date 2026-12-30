@@ -3,7 +3,7 @@ import { handoff } from '../handoff.js';
 import { rubberPan } from '../rubber.js';
 import { matchGain } from '../draw.js';
 import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
-import { clamp, debounce, deepClone, uid } from '../util.js';
+import { clamp, debounce, deepClone, roomIn, uid } from '../util.js';
 import { isTouch } from '../platform.js';
 import { openExport as openExportWindow } from '../export.js';
 import { sdb } from './db.js';
@@ -185,14 +185,15 @@ export function layoutStage() {
   const narrow = innerWidth < 900;
   const m = narrow ? 20 : 48;
   const fitIn = (w, h) => Math.min((w - m * 2) / doc.w, (h - m * 2) / doc.h);
-  let fit = fitIn(stage.clientWidth, stage.clientHeight);
+  const room = roomIn(stage);
+  let fit = fitIn(room.width, room.height);
   ed.ox = ed.oy = 0;
   if (narrow) {
     // Keep the zoom buttons off the photo and its handles: beside it or below it, whichever leaves it larger.
     const bar = 48;
     const handle = 14; // room for the rotate handle
-    const beside = fitIn(stage.clientWidth - bar, stage.clientHeight - handle);
-    const below = fitIn(stage.clientWidth, stage.clientHeight - bar);
+    const beside = fitIn(room.width - bar, room.height - handle);
+    const below = fitIn(room.width, room.height - bar);
     const side = beside >= below;
     fit = side ? beside : below;
     if (side) Object.assign(ed, { ox: -bar / 2, oy: -handle / 2 });
@@ -202,8 +203,8 @@ export function layoutStage() {
   ed.css = Math.max(0.01, fit * ed.zoom);
   const w = doc.w * ed.css;
   const h = doc.h * ed.css;
-  const mx = Math.max(0, (w - stage.clientWidth) / 2 + 80);
-  const my = Math.max(0, (h - stage.clientHeight) / 2 + 80);
+  const mx = Math.max(0, (w - room.width) / 2 + 80);
+  const my = Math.max(0, (h - room.height) / 2 + 80);
   ({ x: ed.px, y: ed.py } = pan.limit(ed.px, ed.py, mx, my));
   Object.assign($('frame').style, { width: `${w}px`, height: `${h}px` });
   placeFrame();
@@ -332,7 +333,7 @@ function bindStage() {
     return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x) };
   };
   const zoomTo = (z, cx, cy) => {
-    const r = stage.getBoundingClientRect();
+    const r = roomIn(stage);
     const x = cx - r.left - r.width / 2 - ed.ox;
     const y = cy - r.top - r.height / 2 - ed.oy;
     const next = clamp(z, 0.3, 8);
@@ -342,7 +343,7 @@ function bindStage() {
     layoutStage();
   };
   ed.zoomBy = (f) => {
-    const r = stage.getBoundingClientRect();
+    const r = roomIn(stage);
     if (f) zoomTo(ed.zoom * f, r.left + r.width / 2 + ed.ox, r.top + r.height / 2 + ed.oy);
     else {
       Object.assign(ed, { zoom: 1, px: 0, py: 0 });

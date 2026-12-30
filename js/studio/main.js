@@ -73,7 +73,7 @@ function toggleTools(button, byKeyboard) {
   tools.classList.add('moving');
   requestAnimationFrame(function step() {
     // Closing takes away what is above the button, so stop it before it slides under the top bar.
-    const hidden = home.getBoundingClientRect().top + 8 - button.getBoundingClientRect().top;
+    const hidden = document.querySelector('.topbar').getBoundingClientRect().bottom + 60 - button.getBoundingClientRect().top;
     if (!allTools && hidden > 0) home.scrollTop -= hidden;
     if (more.getAnimations().length) {
       requestAnimationFrame(step);

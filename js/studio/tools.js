@@ -1,5 +1,5 @@
 /** Full-screen pixel tools: Fix cut-out, Retouch, Enhance and Crop. */
-import { clamp, holdFocus } from '../util.js';
+import { clamp, holdFocus, roomIn } from '../util.js';
 import { handoff } from '../handoff.js';
 import { isTouch, keepAwake } from '../platform.js';
 import { rubberPan } from '../rubber.js';
@@ -18,8 +18,8 @@ export const cancelTool = () => active?.close(null);
 function openTool(title, width, height, controls, setup, maxView = 1400) {
   return new Promise((resolve) => {
     const el = $('tool');
-    el.innerHTML = `<header class="tool-head"><button class="btn ghost" data-t="cancel">Cancel</button><h2>${title}</h2>
-        <button class="icon-btn" data-t="undo" aria-label="Undo" disabled>${icon('undo', 18)}</button><button class="btn primary" data-t="done">Done</button></header>
+    el.innerHTML = `<header class="tool-head"><button class="btn bar-glass" data-t="cancel">Cancel</button><h2 class="bar-glass">${title}</h2>
+        <button class="icon-btn bar-glass" data-t="undo" aria-label="Undo" disabled>${icon('undo', 18)}</button><button class="btn primary" data-t="done">Done</button></header>
       <div class="tool-stage"><canvas></canvas><div class="tool-cursor hidden"></div></div>
       <footer class="tool-foot">${controls}</footer>`;
     el.classList.remove('hidden');
@@ -37,7 +37,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
     };
     const pan = rubberPan(place);
     const layout = () => {
-      const r = stage.getBoundingClientRect();
+      const r = roomIn(stage);
       view.fit = Math.min((r.width - 32) / width, (r.height - 32) / height);
       const s = view.fit * view.zoom;
       const mx = Math.max(0, (width * s - r.width) / 2 + 60);
@@ -75,7 +75,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
     let pinch = null;
     let drawing = false;
     const zoomAt = (next, cx, cy) => {
-      const r = stage.getBoundingClientRect();
+      const r = roomIn(stage);
       const px = cx - r.left - r.width / 2;
       const py = cy - r.top - r.height / 2;
       const z = clamp(next, 1, 10);

@@ -28,6 +28,7 @@ import {
   keepAwake,
   setupPlatform,
 } from './platform.js';
+import { bend, shrinkOnScroll } from './glass.js';
 import { closeMenu, openMenu } from './menu.js';
 import { band, unband } from './rubber.js';
 import { reviewChoice } from './matte.js';
@@ -148,14 +149,7 @@ function updateTopbar() {
   const importBtn = $('btnImport');
   const exportBtn = $('btnExport');
 
-  nameInput.classList.toggle('hidden', !ws);
-  $('saveState').classList.toggle('hidden', !ws);
-  $('countPill').classList.toggle('hidden', !ws);
-  undoBtn.classList.toggle('hidden', !ws);
-  redoBtn.classList.toggle('hidden', !ws);
-  importBtn.classList.toggle('hidden', !ws);
-  exportBtn.classList.toggle('hidden', !ws);
-  document.querySelector('.topbar .divider').classList.toggle('hidden', !ws);
+  for (const el of [$('projectTitleWrap'), $('undoGroup'), importBtn, exportBtn]) el.classList.toggle('hidden', !ws);
 
   if (ws) {
     if (document.activeElement !== nameInput) nameInput.value = store.project.name || '';
@@ -482,6 +476,7 @@ function renderSelectionBar() {
     bar.id = 'selectionBar';
     bar.className = 'selection-bar hidden';
     document.body.appendChild(bar);
+    bend(bar);
     bar.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-sel]');
       if (btn) handleSelectionAction(btn.dataset.sel, btn);
@@ -627,6 +622,7 @@ function updateTabbar() {
     .join('');
   if (tabbar._html === html) return;
   tabbar.innerHTML = tabbar._html = html;
+  tabbar.classList.remove('compact'); // so the new names can be read
   tabbar.style.setProperty('--n', tabs.length);
   tabbar.style.setProperty('--at', tabs.findIndex((t) => t[4]));
 }
@@ -760,6 +756,7 @@ async function goHome() {
 }
 
 function bindPhoneGestures() {
+  shrinkOnScroll(elGridScroll, tabbar);
   tabbar.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-tabbar]');
     if (btn) handleTabbar(btn.dataset.tabbar, btn);
@@ -1537,6 +1534,7 @@ function openOverlay(html, { onClose = null, firm, mayClose } = {}) {
   });
   backdrop.addEventListener('click', (e) => e.target.closest('[data-close]') && activeOverlay?.requestClose());
   const release = showBackdrop(modalRoot, backdrop);
+  bend(backdrop.firstElementChild);
   activeOverlay = { el: backdrop, release, onClose, requestClose: () => (!mayClose || mayClose()) && closeOverlay() };
   renderSelectionBar();
   return backdrop;
