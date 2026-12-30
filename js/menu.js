@@ -31,7 +31,7 @@ function restBox(menu, from) {
 function shape(menu, box, rest) {
   const px = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, `${v}px`]));
   Object.assign(menu.style, px({ left: box.left, top: box.top, width: box.width, height: box.height }), { borderRadius: box.radius });
-  Object.assign(menu.firstChild.style, px({ left: rest.left - box.left, top: rest.top - box.top, width: rest.width - 2 }));
+  Object.assign(menu.firstChild.style, px({ left: rest.left - box.left, top: rest.top - box.top, width: rest.width }));
 }
 
 /** Runs `then` once the menu has stopped moving. */

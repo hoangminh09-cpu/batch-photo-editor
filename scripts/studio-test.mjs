@@ -1511,6 +1511,19 @@ const scenarios = {
     const { top } = await floats('batch', '#tabbar');
     const end = await page.evaluate(() => { const g = document.querySelector('.grid-scroll'); g.scrollTop = g.scrollHeight; return Math.max(...[...document.querySelectorAll('.tile')].map((t) => t.getBoundingClientRect().bottom)); });
     check(end <= top, `the bar covers the last photo (${end} > ${top})`);
+
+    // The boxes that float over the page are glass too. A dialog fades by itself: a fading parent would switch its blur off.
+    const glass = (sel) => page.evaluate((s) => { const el = document.querySelector(s); return getComputedStyle(el).backdropFilter.includes('blur') && getComputedStyle(el.parentElement).opacity === '1'; }, sel);
+    await page.tap('[data-tabbar="export"]');
+    check(await glass('.modal'), 'a dialog should be glass, also while it fades in');
+    await page.keyboard.press('Escape');
+    await page.evaluate(async () => (await import('./js/menu.js')).openMenu(document.querySelector('.topbar button'), [{ label: 'One', icon: 'close', action() {} }]));
+    check(await glass('.menu'), 'a menu should be glass');
+    await clear('reduce');
+    check(!(await glass('.menu')), 'less transparency should give a solid menu');
+    await clear('no-preference');
+    await page.keyboard.press('Escape');
+
     await page.tap('[data-tabbar="select"]');
     check(!(await bar('#tabbar')).shown, 'no pill until a photo is selected');
     await page.locator('.tile').last().tap();
