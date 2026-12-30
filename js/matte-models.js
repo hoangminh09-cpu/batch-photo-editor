@@ -1,6 +1,8 @@
 /** Files in models/, with exact sizes for the progress bar and to spot broken downloads. */
 export const CACHE = 're-photoroom-models-v1'; // change when a model file changes
 export const RUNTIME = [{ file: 'ort-wasm-simd-threaded.wasm', size: 14848852 }];
+/** Can also use the graphics card, but is twice the download. Goes with ort.webgpu.bundle.min.js. */
+export const GPU_RUNTIME = [{ file: 'ort-wasm-simd-threaded.asyncify.wasm', size: 28747738 }];
 export const MODELS = {
   best: {
     side: 512,

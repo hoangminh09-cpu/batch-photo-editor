@@ -1303,6 +1303,27 @@ const scenarios = {
     return { errors };
   },
 
+  /** With the headers for threads, Safari blocks model workers that start at the same time. */
+  async safariEnhance() {
+    if (!existsSync(webkit.executablePath())) return console.log('  safariEnhance skipped: WebKit is not installed');
+    const engine = await webkit.launch();
+    const page = await open({}, { engine });
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    await page.reload();
+    const last = await page.evaluate(async () => {
+      const { enhancePhoto } = await import('./js/studio/enhance.js');
+      const [src, out] = [300, 600].map((side) => Object.assign(document.createElement('canvas'), { width: side, height: side }));
+      src.getContext('2d').fillRect(50, 50, 200, 200);
+      let step;
+      await enhancePhoto(src, out, (p) => (step = p), new AbortController().signal);
+      return { ...step, isolated: self.crossOriginIsolated };
+    });
+    check(last.isolated && last.done === last.total, `Enhance did not finish with threads: ${JSON.stringify(last)}`);
+    const errors = page.errors;
+    await engine.close();
+    return { errors };
+  },
+
   async offline() {
     const site = await serve('.');
     const page = await open(phone, { url: site.url });

@@ -14,6 +14,7 @@ const PAD = 16;
 const MAX_INPUT = 0.8e6; // pixels: more takes minutes on a phone
 const INNER = TILE - 2 * PAD;
 const GOAL = 2048;
+let gpu = true; // use the graphics card, until it turns out that this device cannot
 
 /** Already so large that it keeps its size. Enhance then adds little. */
 export const isLarge = (w, h) => Math.max(w, h) >= GOAL;
@@ -58,7 +59,14 @@ export function openEnhancer(most = 4) {
      */
     async run(src, out, onProgress, signal) {
       try {
-        await enhance(workers, most, src, out, onProgress, signal);
+        const go = () => enhance(workers, most, src, out, onProgress, signal);
+        await go().catch((e) => {
+          if (!gpu || ['STOPPED', 'DOWNLOAD'].includes(e.message)) throw e;
+          console.info('Enhance goes on without the graphics card:', e.message);
+          gpu = false;
+          this.close();
+          return go();
+        });
       } catch (e) {
         this.close(); // a stopped or broken worker cannot go on
         if (e.message !== 'STOPPED') console.info('AI enhance failed:', e.message);
@@ -127,13 +135,14 @@ async function enhance(workers, most, src, out, onProgress, signal) {
         onProgress({ done, total, left: ((performance.now() - began) / 1000 / done) * (total - done) });
       }
     };
-    // Threads need headers that GitHub Pages cannot send, so whole tiles run side by side instead.
-    const count = Math.min(total, Math.max(1, Math.min(most, Math.floor((navigator.hardwareConcurrency || 2) / 2))));
     if (!workers.length) {
       const first = openWorker(WORKER, signal, (download) => onProgress({ download }));
       workers.push(first);
-      await first.request({ start: true }); // alone: it downloads the files for all
+      ({ gpu } = await first.request({ start: true, gpu })); // alone: it downloads the files for all
     }
+    // One worker is enough for the graphics card or with threads (see model-loader.js). Otherwise whole tiles run side by side.
+    // Do not mix the two: with the headers for threads, Safari blocks workers that start at the same time.
+    const count = gpu || self.crossOriginIsolated ? 1 : Math.min(total, Math.max(1, Math.min(most, Math.floor((navigator.hardwareConcurrency || 2) / 2))));
     began = performance.now();
     const jobs = workers.map(work);
     for (let i = workers.length; i < count; i++) {

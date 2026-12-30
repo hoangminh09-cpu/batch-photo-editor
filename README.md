@@ -46,13 +46,13 @@ The first photo without a plain backdrop asks which model to download:
 | **Basic** (U²-Net small) | 19 MB, once | about 0.25 GB | Rougher; can miss parts of the product |
 
 - Photos stay on the device. The files come from `models/` on this site and are kept for offline use.
-- Photos run one at a time, taking several seconds each.
+- Photos run one at a time, taking a few seconds each. `sw.js` adds the headers that let the model use several processor threads, about five times as fast on a computer. This starts with the second page load, and not in the Android and iOS apps, which have no service worker.
 - If a phone runs out of memory with Best, the page may reload; the app then switches to Basic. *Redo cut-out* lets you choose again.
 - Licences are in `models/LICENSES.txt`. `scripts/slim-model.py` shows how the published model was changed to need a third of the memory with the same output.
 
 **Tap to erase / restore** uses SlimSAM-77 (14 MB, Apache-2.0), downloaded at the first tap. It looks at the photo once (several seconds), then each tap takes under a second. `scripts/slim-picker.py` shows how its memory was cut from 2.5 GB to about 0.23 GB. If it cannot run, taps select by colour.
 
-**Enhance** uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
+**Enhance** uses Real-ESRGAN general v3 (5 MB, BSD 3-Clause), downloaded on first use. It runs on the graphics card (WebGPU) where there is one, about six times as fast on a computer, and needs a 29 MB runtime for that. If the card is missing, stops or calculates wrongly, the processor does the work. It uses the authors' gentler weights, because the normal ones turned mesh fabric into drawn lines; `scripts/blend-enhancer.mjs` shows how the file was made. Tones are matched to the photo, so only detail comes from the model.
 
 ---
 

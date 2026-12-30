@@ -1,8 +1,11 @@
 /** For the model workers: downloads and keeps model files, and starts ONNX Runtime with them. */
-import * as ort from '../models/ort.wasm.bundle.min.js';
+import * as cpu from '../models/ort.wasm.bundle.min.js';
 import { CACHE, RUNTIME } from './matte-models.js';
 
-export { ort };
+export { cpu as ort };
+
+/** Threads need the headers that sw.js adds: not on the very first page, and not in the apps. */
+const THREADS = self.crossOriginIsolated ? Math.max(1, Math.min(8, Math.floor(navigator.hardwareConcurrency / 2))) : 1;
 
 /** Downloads the parts into one buffer. Finished parts are kept, so a dropped connection resumes. */
 async function load(parts, onBytes) {
@@ -38,8 +41,8 @@ async function load(parts, onBytes) {
 }
 
 /** Resolves to a session. onProgress gets whole percentages of the download. */
-export async function openModel(parts, onProgress) {
-  const total = [...RUNTIME, ...parts].reduce((n, p) => n + p.size, 0);
+export async function openModel(parts, onProgress, { ort = cpu, runtime = RUNTIME, provider = 'wasm' } = {}) {
+  const total = [...runtime, ...parts].reduce((n, p) => n + p.size, 0);
   let done = 0;
   let shown = -1;
   const onBytes = (n) => {
@@ -48,11 +51,11 @@ export async function openModel(parts, onProgress) {
     if (pct !== shown) onProgress((shown = pct));
   };
   ort.env.logLevel = 'error';
-  ort.env.wasm.numThreads = 1; // more threads need special headers that GitHub Pages cannot send
-  ort.env.wasm.wasmBinary = (await load(RUNTIME, onBytes)).buffer;
+  ort.env.wasm.numThreads = THREADS;
+  ort.env.wasm.wasmBinary = (await load(runtime, onBytes)).buffer;
   const model = await load(parts, onBytes);
   return ort.InferenceSession.create(model, {
-    executionProviders: ['wasm'],
+    executionProviders: [provider],
     enableCpuMemArena: false,
     enableMemPattern: false,
     graphOptimizationLevel: 'basic', // the higher levels need more memory and are no faster here

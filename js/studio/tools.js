@@ -473,7 +473,7 @@ export async function aiEnhance(source) {
   const out = await openTool(
     'Enhance', W, H,
     `<div class="enhance"><div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div>
-      <p class="hint">Runs on this device and can take a few minutes on a phone. The first use downloads up to 20 MB. Keep this page open.</p></div>
+      <p class="hint">Runs on this device and can take a few minutes on a phone. The first use downloads up to 34 MB. Keep this page open.</p></div>
     <div class="enhance-result hidden"><div class="tool-row">${slider('tStrength', 'Strength', 0, 100, 70)}</div>
       <p class="hint">Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div></div>`,
     (api) => {

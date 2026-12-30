@@ -2031,7 +2031,7 @@ async function openEnhanceModal() {
           : 'Sharpens and cleans up small or blurry photos, and makes them up to twice as large.'}</p>
         ${large && !onlyLarge ? `<label class="switch-row" style="margin:14px 0 0"><span><b>Include ${large} large ${large === 1 ? 'photo' : 'photos'}</b><small>2048 px or more: they gain little and can lose fine detail</small></span><input type="checkbox" role="switch" id="ehLarge"></label>` : ''}
         ${left.length ? `<p class="hint">Left out: ${left.join(', ')}.</p>` : ''}
-        <p class="hint">Runs on this device, one photo after the other. Each takes from seconds to minutes. You can go on editing, but keep this page open. The first use downloads up to 20 MB.</p>
+        <p class="hint">Runs on this device, one photo after the other. Each takes from seconds to minutes. You can go on editing, but keep this page open. The first use downloads up to 34 MB.</p>
         <p class="hint">AI redraws fine detail. Check logos, small text and fabric afterwards in Quick look, where you can compare. You can remove the enhancement from any photo.</p>
       </div>
       <div class="modal-foot"><button class="btn ghost" id="ehCancel">Cancel</button><button class="btn primary" id="ehStart"></button></div>

@@ -1,8 +1,10 @@
 /** Runs the enhancer on one tile at a time, off the main thread. */
-import { openModel, ort } from '../model-loader.js';
-import { ENHANCER } from '../matte-models.js';
+import { openModel, ort as cpu } from '../model-loader.js';
+import { ENHANCER, GPU_RUNTIME } from '../matte-models.js';
 
+let ort = cpu;
 let session = null;
+let lost = false; // the graphics card stopped, as phones do to pages in the background
 
 /** Box blur in place that keeps edges at full weight. */
 function blur(v, w, h, r) {
@@ -59,13 +61,55 @@ function matchTone(v, input, w, h) {
   }
 }
 
+async function infer(input, w, h) {
+  const result = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, h, w]) });
+  return result[session.outputNames[0]].data;
+}
+
+/** Some graphics drivers calculate wrongly without an error. A soft gradient must come back as it was. */
+async function checkGpu() {
+  const side = 192; // like most tiles, so that the first one starts quickly
+  const at = (c, x, y) => 0.2 + (0.6 * [x, y, side - x][c]) / side;
+  const input = new Float32Array(side * side * 3);
+  for (let i = 0, c = 0; c < 3; c++) for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) input[i++] = at(c, x, y);
+  const v = await infer(input, side, side);
+  let off = 0;
+  for (let i = 0, c = 0; c < 3; c++) for (let y = 0; y < side * 4; y++) for (let x = 0; x < side * 4; x++) off += Math.abs(v[i++] - at(c, x / 4, y / 4));
+  if (!(off / v.length < 0.05)) throw new Error('GPU'); // also when it is not a number
+}
+
+/** Resolves to whether the graphics card does the work. tryGpu: false after it has failed. */
+async function start(tryGpu) {
+  const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+  const found = adapter && !(adapter.info?.isFallbackAdapter ?? adapter.isFallbackAdapter); // that one is only software
+  if (found) ort = await import('../../models/ort.webgpu.bundle.min.js');
+  const open = async (provider) => {
+    session = await openModel(ENHANCER.parts, (progress) => self.postMessage({ progress }), { provider, ...(found && { ort, runtime: GPU_RUNTIME }) });
+  };
+  if (found && tryGpu) {
+    try {
+      await open('webgpu');
+      await checkGpu();
+      (await ort.env.webgpu.device).lost.then(() => {
+        lost = true;
+        self.postMessage({ error: 'GPU' });
+      });
+      return true;
+    } catch (e) {
+      if (e.message === 'DOWNLOAD') throw e;
+      console.info('Enhance cannot use the graphics card:', e.message);
+    }
+  }
+  await open('wasm');
+  return false;
+}
+
 /** RGBA pixels in, RGBA pixels four times as wide and high out. */
 async function run({ rgba, w, h }) {
   const n = w * h;
   const input = new Float32Array(n * 3);
   for (let c = 0; c < 3; c++) for (let p = 0; p < n; p++) input[c * n + p] = rgba[p * 4 + c] / 255;
-  const result = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', input, [1, 3, h, w]) });
-  const v = result[session.outputNames[0]].data;
+  const v = await infer(input, w, h);
   matchTone(v, input, w, h);
   const N = n * 16;
   const out = new Uint8ClampedArray(N * 4).fill(255); // clamps and rounds by itself
@@ -76,9 +120,9 @@ async function run({ rgba, w, h }) {
 self.onmessage = async ({ data }) => {
   try {
     if (data.start) {
-      session = await openModel(ENHANCER.parts, (progress) => self.postMessage({ progress }));
-      self.postMessage({ ready: true });
+      self.postMessage({ gpu: await start(data.gpu) });
     } else {
+      if (lost) throw new Error('GPU');
       const rgba = await run(data);
       self.postMessage({ rgba }, [rgba.buffer]);
     }

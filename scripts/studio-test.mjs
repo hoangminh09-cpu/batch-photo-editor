@@ -2058,6 +2058,87 @@ const scenarios = {
     return page;
   },
 
+  /** Cut-out models get several threads once sw.js is in charge of the page. */
+  async threads() {
+    const page = await open();
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    await page.evaluate(async () => {
+      const { findSubject } = await import('./js/matte.js');
+      const { alpha } = await findSubject((ctx, side) => { ctx.fillStyle = '#ddd'; ctx.fillRect(0, 0, side, side); ctx.fillStyle = '#a22'; ctx.fillRect(side / 4, side / 4, side / 2, side / 2); });
+      window.middle = alpha[alpha.length / 2 + Math.sqrt(alpha.length) / 2];
+    });
+    check(await page.evaluate(() => window.middle) > 200, 'the model did not find the subject');
+    const threads = await page.workers().find((w) => w.url().includes('matte-worker')).evaluate(async () => (await import(new URL('./model-loader.js', location.href).href)).ort.env.wasm.numThreads);
+    const want = await page.evaluate(() => Math.max(1, Math.min(8, Math.floor(navigator.hardwareConcurrency / 2))));
+    check(threads === want, `the model runs on ${threads} threads instead of ${want}`);
+    return page;
+  },
+
+  /** Enhance goes on with the processor when the graphics card stops or calculates wrongly, and looks the same. */
+  async gpuTrouble() {
+    const run = async (change) => {
+      const page = await open({ viewport: { width: 1366, height: 820 }, serviceWorkers: 'block' });
+      page.errors = [];
+      page.notes = [];
+      page.on('console', (m) => page.notes.push(m.text()));
+      await page.route('**/enhance-worker.js', async (route) => {
+        const body = change((await readFile('js/studio/enhance-worker.js', 'utf8')));
+        await route.fulfill({ body, contentType: 'text/javascript' });
+      });
+      page.pixels = await page.evaluate(async () => {
+        const { enhancePhoto } = await import('./js/studio/enhance.js');
+        const { makeCanvas } = await import('./js/studio/fx.js');
+        const src = makeCanvas(400, 320);
+        const x = src.getContext('2d');
+        x.fillStyle = '#e9e4da';
+        x.fillRect(0, 0, 400, 320);
+        x.fillStyle = '#20253a';
+        x.font = '800 90px Arial';
+        x.fillText('STAR 7', 40, 190);
+        const out = makeCanvas(800, 640);
+        await enhancePhoto(src, out, () => {}, new AbortController().signal);
+        return [...out.getContext('2d').getImageData(0, 0, 800, 640).data.filter((v, i) => i % 41 === 0)];
+      });
+      return page;
+    };
+    const plain = await run((js) => js);
+    const usesGpu = await plain.evaluate(async () => {
+      const a = await navigator.gpu?.requestAdapter();
+      return !!a && !(a.info?.isFallbackAdapter ?? a.isFallbackAdapter);
+    });
+    if (!usesGpu) {
+      console.log('  gpuTrouble skipped: no graphics card here');
+      plain.errors = []; // Chrome warns about looking for one
+      return plain;
+    }
+    const swap = (js, a, b) => {
+      check(js.includes(a), `enhance-worker.js changed: ${a}`);
+      return js.replace(a, b);
+    };
+    const trouble = {
+      lost: [(js) => `${js}
+        const answer = self.onmessage;
+        let onGpu = false;
+        let tiles = 0;
+        self.onmessage = async (e) => {
+          if (e.data.start) onGpu = e.data.gpu;
+          else if (onGpu && ++tiles === 3) (await ort.env.webgpu.device).destroy();
+          return answer(e);
+        };`, /goes on without the graphics card/],
+      wrong: [(js) => swap(js, 'off / v.length < 0.05', 'false'), /cannot use the graphics card/],
+    };
+    for (const [name, [change, note]] of Object.entries(trouble)) {
+      const page = await run(change);
+      const far = page.pixels.reduce((m, v, i) => Math.max(m, Math.abs(v - plain.pixels[i])), 0);
+      check(page.notes.some((n) => note.test(n)), `${name}: the graphics card was still used: ${page.notes}`);
+      check(far <= 3, `${name}: the photo looks different (${far})`);
+      await page.context().close();
+    }
+    return plain;
+  },
+
   /** AI enhance: better than resampling, no seams, keeps transparency, can be cancelled. */
   async aiEnhance() {
     const page = await open();

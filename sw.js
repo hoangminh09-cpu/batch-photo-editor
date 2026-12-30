@@ -1,7 +1,7 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v26';
+const CACHE = 're-photoroom-v27';
 const SHELL = [
-  './', './batch.html', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
+  './', './batch.html', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js', './models/ort.webgpu.bundle.min.js',
   ...['ai', 'app', 'backdrops', 'batches', 'db', 'draw', 'enhance-photos', 'export', 'fix-cutout', 'handoff', 'host', 'imageproc', 'layers', 'light', 'look', 'look-controls', 'matte', 'matte-models', 'matte-worker', 'menu', 'merge', 'model-loader', 'platform', 'render-item', 'rubber', 'sizes', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
   ...['ai-service', 'ai-worker', 'db', 'editor', 'enhance', 'enhance-worker', 'fx', 'in-batch', 'inpaint-worker', 'main', 'model', 'panels', 'picker', 'picker-worker', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
 ];
@@ -26,6 +26,15 @@ const keyOf = (request) => {
   return ['batch.html', 'studio.html'].includes(page) ? `./${page}` : './';
 };
 
+/** Adds the headers that let the models use several processor threads. GitHub Pages cannot send them. */
+const isolated = (res) => {
+  if (!res.ok) return res;
+  const headers = new Headers(res.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'require-corp');
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+};
+
 self.addEventListener('fetch', (e) => {
   const { request } = e;
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
@@ -40,6 +49,7 @@ self.addEventListener('fetch', (e) => {
         }
         return res;
       })
-      .catch(async () => (await caches.match(keyOf(request))) || Response.error()),
+      .catch(async () => (await caches.match(keyOf(request))) || Response.error())
+      .then(isolated),
   );
 });
