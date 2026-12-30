@@ -627,6 +627,24 @@ input[type='range']:focus-visible { outline: none; }
 input[type='range']:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--focus); }
 input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(--focus); }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(64px, 20% - 8px), 1fr)); gap: 10px 8px; } /* at least five in a row */
+
+/* effects and background controls, in Batch and the photo editor: look-controls.js */
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.group { border-top: 1px solid var(--line); }
+.group summary { list-style: none; display: flex; align-items: center; gap: 7px; padding: 12px 2px; font-weight: 650; font-size: var(--text-md); }
+.group summary:hover svg { color: var(--ink); }
+.group summary::-webkit-details-marker { display: none; }
+.group summary svg { margin-left: auto; color: var(--muted); transition: transform var(--fast); }
+.group[open] summary svg { transform: rotate(180deg); }
+.group summary .on { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.group-body { padding-bottom: 16px; }
+.seg.wrap { flex-wrap: wrap; margin-bottom: 10px; }
+.seg.wrap button { flex: 1 0 auto; padding: 0 9px; }
+.checks { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 6px 0; }
+.color-field { margin-top: 8px; }
+.color-field .input-row { flex-wrap: wrap; gap: 6px; }
+.dot { width: 26px; height: 26px; border-radius: var(--radius-sm); border: 1px solid rgb(var(--edge-rgb) / 0.25); padding: 0; transition: box-shadow var(--fast), scale var(--fast); }
+.dot:hover { box-shadow: 0 0 0 2px var(--line-strong); }
 .swatch-btn { position: relative; aspect-ratio: 1 / 1; border-radius: var(--radius-sm); border: 1px solid rgb(var(--edge-rgb) / 0.2); padding: 0; background: var(--surface); transition: box-shadow var(--fast), scale var(--fast); }
 .swatch-btn:hover { box-shadow: 0 0 0 2px var(--line-strong); }
 .swatch-btn.active { box-shadow: 0 0 0 2px rgb(var(--mark-rgb)), 0 0 0 4px var(--accent); }

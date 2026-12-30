@@ -2,17 +2,18 @@ import { BatchStore, CancelError } from './store.js';
 import {
   MAX_ITEMS,
   BG_PRESETS,
-  defaultDoc,
   defaultTextLayer,
   defaultShapeLayer,
-  renderItem,
   subjectBoxSize,
   croppedSideNames,
   ignoresCropped,
 } from './imageproc.js';
+import { backdropsPanel, makeBackdrops, recentBackdrop, rememberBackdrop } from './backdrops.js';
+import { editorBackground, layOut, lookOf, wholeAdjusted } from './look.js';
+import { backgroundControls, bindControls, lookGroups, makeControls } from './look-controls.js';
+import { renderItem } from './render-item.js';
 import { handoff } from './handoff.js';
 import { sizeList } from './sizes.js';
-import { generateScenes, rememberBackground, loadRecentBackgrounds, dataUrlToBlob } from './ai.js';
 import {
   native,
   isTouch,
@@ -70,8 +71,7 @@ let focusedItemId = null;
 let focusBefore = false; // Quick look shows the photo from before Enhance
 let focusRenderToken = 0;
 
-let aiState = { prompt: '', loading: false, candidates: [] };
-const aiBlobById = new Map();
+const aiState = { prompt: '', busy: false, scenes: [] };
 
 const TABS = [
   ['background', 'Background', 'palette'],
@@ -869,19 +869,42 @@ function renderInspBody() {
     body.innerHTML = layoutTabHtml(item, doc);
     bindLayoutTab(body);
   } else if (activeTab === 'adjust') {
-    body.innerHTML = adjustTabHtml(doc);
-    bindAdjustTab(body);
+    body.innerHTML = adjustTabHtml(item);
   } else if (activeTab === 'shadow') {
-    body.innerHTML = shadowTabHtml(doc);
-    bindShadowTab(body);
+    body.innerHTML = shadowTabHtml(item);
   } else if (activeTab === 'layers') {
     body.innerHTML = layersTabHtml(item, doc);
     bindLayersTab(body);
   } else if (activeTab === 'ai') {
-    body.innerHTML = aiTabHtml();
-    bindAiTab(body);
+    body.innerHTML = backdropsPanel(aiState);
   }
 }
+
+/* ------------------------------------------------ Shared controls */
+/** Paths of the shared controls, as setLook() in store.js wants them: L. is the photo, D. its background, W. the whole picture. */
+const lookPath = (path) => path.replace('L.', '').replace('D.bg', 'background').replace('W.', 'adjust.');
+/** What the panel shows: the look of the first selected photo. */
+function shownLook() {
+  const item = store.firstSelected;
+  return item && { L: { fx: lookOf(item), opacity: item.doc.opacity ?? 100, blend: item.doc.blend || 'normal' }, D: { bg: editorBackground(item.doc.background) }, W: item.doc.adjust };
+}
+const lookPage = {
+  open: new Set(['Adjust', 'Whole picture']),
+  read: (path) => path.split('.').reduce((o, k) => o?.[k], shownLook()),
+  // The steps of one change are undone together.
+  write(path, value) {
+    store.beginTx();
+    store.setLook(lookPath(path), value, { history: false });
+  },
+  live() {},
+  commit() {
+    store.endTx();
+    store.scheduleThumbnail();
+  },
+  refresh: () => renderInspector(),
+  reset: (part) => store.resetLook(part),
+};
+const controls = makeControls(lookPage);
 
 /* ------------------------------------------------ Background tab */
 function swatchHtml(preset, bg) {
@@ -925,6 +948,7 @@ function backgroundTabHtml(doc) {
         <input type="color" id="bgColorPick" class="color-input" value="${currentColorHex(bg)}" title="Pick a custom colour" aria-label="Custom background colour">
         <button class="btn sm" data-insp="bg-color-apply" style="flex:1">Apply colour</button>
       </div>
+      ${['gradient', 'image'].includes(bg.type) ? `<div class="panel-title" style="margin-top:18px">${bg.type === 'image' ? 'Background image' : 'Gradient'}</div>${backgroundControls(controls, editorBackground(bg))}` : ''}
       <button class="btn ghost sm" data-insp="set-default-bg" style="margin-top:8px;width:100%">${svgIcon('layers', 14)} Use for new photos</button>
     </div>`;
 }
@@ -1029,18 +1053,6 @@ function bindActiveRange(body, id, apply, fmt) {
   });
 }
 
-function bindDocColor(body, id, apply) {
-  const el = body.querySelector('#' + id);
-  if (!el) return;
-  el.addEventListener('input', () => {
-    store.beginTx();
-    apply(el.value);
-  });
-  el.addEventListener('change', () => {
-    if (store._txSnapshot) store.endTx();
-  });
-}
-
 function bindLayoutTab(body) {
   bindDocRange(
     body,
@@ -1084,98 +1096,28 @@ function bindLayoutTab(body) {
 }
 
 /* ------------------------------------------------ Adjust tab */
-function adjustTabHtml(doc) {
-  const a = doc.adjust || { brightness: 0, contrast: 0, saturation: 0, blur: 0 };
-  const row = (id, label, min, max, step, val, fmt) => `<div class="slider-row">
-      <div class="field-label"><span>${label}</span><span class="val" id="${id}Val">${fmt(val)}</span></div>
-      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}">
-    </div>`;
-  return `<div class="panel-section">
-      <label class="switch-row">${svgIcon('sun', 20)}<span><b>Improve lighting</b><small>Brightens dark photos</small></span><input type="checkbox" role="switch" data-insp="light" ${a.light ? 'checked' : ''}></label>
-      <div class="panel-title">${svgIcon('sliders', 14)} Adjust</div>
-      ${row('adjBrightness', 'Brightness', -100, 100, 1, a.brightness || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
-      ${row('adjContrast', 'Contrast', -100, 100, 1, a.contrast || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
-      ${row('adjSaturation', 'Saturation', -100, 100, 1, a.saturation || 0, (v) => `${v > 0 ? '+' : ''}${v}`)}
-      ${row('adjBlur', 'Blur', 0, 20, 0.5, a.blur || 0, (v) => `${v}`)}
-      <button class="btn ghost sm" data-insp="reset-adjust" style="width:100%;margin-top:4px">Reset adjustments</button>
-      <p class="hint">The sliders change the whole picture, background included.</p>
-    </div>`;
-}
-
-function bindAdjustTab(body) {
-  const bind = (id, field) =>
-    bindDocRange(
-      body,
-      id,
-      (v) =>
-        store.updateSelectedDocs(
-          (doc) => {
-            doc.adjust = { ...(doc.adjust || {}), [field]: v };
-          },
-          { history: false },
-        ),
-      (v) => `${v > 0 ? '+' : ''}${v}`,
-    );
-  bind('adjBrightness', 'brightness');
-  bind('adjContrast', 'contrast');
-  bind('adjSaturation', 'saturation');
-  bindDocRange(
-    body,
-    'adjBlur',
-    (v) =>
-      store.updateSelectedDocs(
-        (doc) => {
-          doc.adjust = { ...(doc.adjust || {}), blur: v };
-        },
-        { history: false },
-      ),
-    (v) => `${v}`,
-  );
+function adjustTabHtml(item) {
+  const { L } = shownLook();
+  const look = lookGroups(controls, L);
+  const behind = editorBackground(item.doc.background).type !== 'transparent'; // nor the photo's own
+  const { slide } = controls;
+  return `${controls.toggle('Improve lighting', 'Brightens dark photos', 'L.fx.adjust.light', 'sun')}
+    ${behind ? controls.toggle('Match background', 'Takes on some of its colour', 'L.fx.match', 'palette') : ''}
+    ${['adjust', 'filter', 'blur', 'outline', 'reflection', 'persp', 'blend'].map((part) => controls.group(look[part])).join('')}
+    ${wholeAdjusted(item.doc) ? controls.group(['Whole picture', `<p class="hint" style="margin:0 0 10px">Set in an older version. These also change the background and added layers.</p>
+      ${['brightness', 'contrast', 'saturation'].map((k) => slide(k[0].toUpperCase() + k.slice(1), `W.${k}`, -100, 100)).join('')}${slide('Blur', 'W.blur', 0, 20, 0.5)}
+      <button class="btn sm" data-resetlook="whole">Remove</button>`, true]) : ''}`;
 }
 
 /* ------------------------------------------------ Shadow tab */
-function shadowTabHtml(doc) {
-  const sh = doc.shadow || { type: 'none', intensity: 35, blur: 18, dx: 0, dy: 12 };
-  const type = sh.type || 'none';
-  const dis = type === 'none' ? 'disabled' : '';
-  const row = (id, label, min, max, step, val, fmt) => `<div class="slider-row">
-      <div class="field-label"><span>${label}</span><span class="val" id="${id}Val">${fmt(val)}</span></div>
-      <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}" ${dis}>
-    </div>`;
+function shadowTabHtml(item) {
+  const uncut = item.doc.background?.type === 'original' || (item.status === 'ready' && !item.cutoutBlobId);
   return `<div class="panel-section">
       <div class="panel-title">${svgIcon('shadow', 14)} Shadow</div>
-      <div class="seg" style="margin-bottom:12px">
-        <button data-insp="shadow-none" class="${type === 'none' ? 'active' : ''}">None</button>
-        <button data-insp="shadow-soft" class="${type === 'soft' ? 'active' : ''}">Soft</button>
-        <button data-insp="shadow-hard" class="${type === 'hard' ? 'active' : ''}">Hard</button>
-        <button data-insp="shadow-floating" class="${type === 'floating' ? 'active' : ''}">Floating</button>
-      </div>
-      ${row('shIntensity', 'Intensity', 0, 100, 1, sh.intensity ?? 35, (v) => `${v}%`)}
-      ${row('shBlur', 'Softness', 0, 60, 1, sh.blur ?? 18, (v) => `${v}px`)}
-      ${row('shDx', 'Offset X', -60, 60, 1, sh.dx ?? 0, (v) => `${v}px`)}
-      ${row('shDy', 'Offset Y', -60, 60, 1, sh.dy ?? 12, (v) => `${v}px`)}
-      <button class="btn ghost sm" data-insp="reset-shadow" style="width:100%;margin-top:4px">Reset shadow</button>
+      ${uncut ? '<p class="hint" style="margin:0 0 10px">This photo keeps its own background, so it gets no shadow.</p>' : ''}
+      ${lookGroups(controls, shownLook().L).shadow[1]}
+      <button class="btn sm" data-resetlook="shadow">Reset</button>
     </div>`;
-}
-
-function bindShadowTab(body) {
-  const bind = (id, field, fmt) =>
-    bindDocRange(
-      body,
-      id,
-      (v) =>
-        store.updateSelectedDocs(
-          (doc) => {
-            doc.shadow = { ...(doc.shadow || { type: 'none', intensity: 35, blur: 18, dx: 0, dy: 12 }), [field]: v };
-          },
-          { history: false },
-        ),
-      fmt,
-    );
-  bind('shIntensity', 'intensity', (v) => `${v}%`);
-  bind('shBlur', 'blur', (v) => `${v}px`);
-  bind('shDx', 'dx', (v) => `${v}px`);
-  bind('shDy', 'dy', (v) => `${v}px`);
 }
 
 /* ------------------------------------------------ Layers tab */
@@ -1321,83 +1263,19 @@ function bindActiveColor(body, id, apply) {
 }
 
 /* ------------------------------------------------ AI tab */
-function aiTabHtml() {
-  const chips = ['Marble counter', 'Wooden table', 'Beach at sunset', 'Studio pastel', 'Dark bokeh'];
-  const recent = loadRecentBackgrounds();
-  return `<div class="panel-section">
-      <div class="panel-title">${svgIcon('sparkles', 14)} AI backgrounds</div>
-      <div class="field">
-        <label for="aiPrompt">Describe the background</label>
-        <textarea class="input" id="aiPrompt" rows="2" placeholder="e.g. beige marble counter with soft morning light">${escapeHtml(aiState.prompt)}</textarea>
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">
-        ${chips.map((c) => `<button class="btn ghost sm chip" data-insp="ai-chip" data-value="${escapeHtml(c)}">${escapeHtml(c)}</button>`).join('')}
-      </div>
-      <button class="btn primary block" data-insp="ai-generate" ${aiState.loading ? 'disabled' : ''}>${
-        aiState.loading
-          ? '<span class="spinner" style="width:14px;height:14px;border-width:2px"></span> Generating…'
-          : `${svgIcon('sparkles', 15)} Generate 2 backgrounds`
-      }</button>
-      ${
-        aiState.candidates.length
-          ? `<div class="ai-candidates">${aiState.candidates
-              .map(
-                (c) =>
-                  `<button class="ai-candidate" data-ai-cand="${c.id}" title="Apply this background to the selection"><img alt="Generated background for: ${escapeHtml(c.prompt)}" src="${c.dataUrl}"><span>Use this</span></button>`,
-              )
-              .join('')}</div>`
-          : '<p class="hint">Drawn on this device from keywords, so results are simple.</p>'
-      }
-    </div>
-    <div class="panel-section">
-      <div class="panel-title">Recent backgrounds</div>
-      ${
-        recent.length
-          ? `<div class="recent-row">${recent
-              .map(
-                (r) =>
-                  `<button class="recent-item" data-ai-recent="${r.id}" title="${escapeHtml(r.prompt || 'Background')}"><img alt="${escapeHtml(r.prompt || 'Recent background')}" src="${r.dataUrl}"></button>`,
-              )
-              .join('')}</div>`
-          : `<p class="hint" style="margin-top:0">Backgrounds you use show up here.</p>`
-      }
-    </div>`;
-}
-
-function bindAiTab(body) {
-  const prompt = body.querySelector('#aiPrompt');
-  if (prompt) {
-    prompt.addEventListener('input', () => {
-      aiState.prompt = prompt.value;
-    });
-    prompt.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-        e.preventDefault();
-        generateAi(prompt.value);
-      }
-    });
-  }
-}
-
 async function generateAi(prompt) {
-  const p = String(prompt || '').trim();
-  if (!p) {
-    toast('Describe the background you want first — e.g. “marble counter”', 'warning');
-    return;
-  }
-  if (aiState.loading) return;
-  aiState.prompt = p;
-  aiState.loading = true;
-  aiState.candidates = [];
+  if (aiState.busy) return;
+  const item = store.firstSelected;
+  if (!item) return;
+  Object.assign(aiState, { prompt: prompt || 'studio white', busy: true, scenes: [] });
   if (activeTab === 'ai') renderInspBody();
   try {
-    const cands = await generateScenes(p, 2);
-    for (const c of cands) aiBlobById.set(c.id, c.blob);
-    aiState.candidates = cands;
+    const { w, h } = item.sourceDims ? layOut(item) : { w: 1, h: 1 };
+    aiState.scenes = await makeBackdrops(aiState.prompt, w, h);
   } catch (e) {
-    toast('Background generation failed: ' + (e?.message || e), 'danger');
+    toast(e?.message || 'Could not create backgrounds', 'danger');
   }
-  aiState.loading = false;
+  aiState.busy = false;
   if (activeTab === 'ai') renderInspBody();
 }
 
@@ -1413,36 +1291,9 @@ function applyBackgroundToSelection(bg, message) {
   return true;
 }
 
-function applyAiCandidate(cand) {
-  const blob = cand.blob || aiBlobById.get(cand.id);
-  if (!blob) return;
-  const blobId = store.putBlob(blob);
-  const bg = { type: 'image', blobId, name: `AI: ${cand.prompt}`, ai: true, prompt: cand.prompt, seed: cand.seed };
-  if (!store.selectedItems.length) {
-    toast('Select a photo first', 'warning');
-    return;
-  }
-  store.applyBackground(bg);
-  rememberBackground({ id: cand.id, prompt: cand.prompt, seed: cand.seed, dataUrl: cand.dataUrl });
-  const n = store.selectedItems.length;
-  toast(`Applied AI background to ${n} photo${n === 1 ? '' : 's'}`, 'success', 2400);
-  renderInspector();
-  return bg;
-}
-
-function applyRecentBackground(id) {
-  const r = loadRecentBackgrounds().find((x) => x.id === id);
-  if (!r) return;
-  if (!store.selectedItems.length) {
-    toast('Select a photo first', 'warning');
-    return;
-  }
-  const blob = dataUrlToBlob(r.dataUrl);
-  const blobId = store.putBlob(blob);
-  store.applyBackground({ type: 'image', blobId, name: `AI: ${r.prompt}`, ai: true, prompt: r.prompt, seed: r.seed });
-  const n = store.selectedItems.length;
-  toast(`Applied AI background to ${n} photo${n === 1 ? '' : 's'}`, 'success', 2400);
-  renderInspector();
+/** A scene that was made just now, or one from the Recent list. */
+function useBackdrop({ blob, prompt, seed }) {
+  return applyBackgroundToSelection({ type: 'image', blobId: store.putBlob(blob), name: `AI: ${prompt}`, ai: true, prompt, seed }, 'Applied AI background to {n}');
 }
 
 /* ------------------------------------------------ Inspector actions */
@@ -1541,34 +1392,6 @@ async function handleInspAction(action, btn) {
     case 'size-list':
       if (needSel()) openSizeModal();
       return;
-    case 'light':
-      if (!needSel()) return;
-      store.setAdjust({ light: btn.checked });
-      renderInspector();
-      return;
-    case 'reset-adjust':
-      if (!needSel()) return;
-      store.updateSelectedDocs((doc) => {
-        doc.adjust = { brightness: 0, contrast: 0, saturation: 0, blur: 0 };
-      });
-      toast('Adjustments reset', 'info', 1600);
-      renderInspector();
-      return;
-    case 'shadow-none':
-    case 'shadow-soft':
-    case 'shadow-hard':
-    case 'shadow-floating': {
-      if (!needSel()) return;
-      const type = action.slice('shadow-'.length);
-      store.setShadow({ type });
-      renderInspector();
-      return;
-    }
-    case 'reset-shadow':
-      if (!needSel()) return;
-      store.setShadow(defaultDoc().shadow);
-      renderInspector();
-      return;
     case 'add-text':
       if (!needSel()) return;
       store.addLayer(defaultTextLayer());
@@ -1622,15 +1445,6 @@ async function handleInspAction(action, btn) {
       if (!l) return;
       store.updateActiveLayer({ align: action.slice('align-'.length) });
       renderInspector();
-      return;
-    }
-    case 'ai-generate':
-      generateAi(aiState.prompt || document.getElementById('aiPrompt')?.value || '');
-      return;
-    case 'ai-chip': {
-      const prompt = btn?.dataset.value || '';
-      aiState.prompt = prompt;
-      generateAi(prompt);
       return;
     }
   }
@@ -2750,6 +2564,10 @@ function bindEvents() {
   });
 
   /* ---- inspector delegated clicks */
+  bindControls(inspector, lookPage);
+  inspector.addEventListener('input', (e) => {
+    if (e.target.id === 'scenePrompt') aiState.prompt = e.target.value;
+  });
   inspector.addEventListener('click', (e) => {
     const tab = e.target.closest('[data-tab]');
     if (tab) {
@@ -2767,15 +2585,12 @@ function bindEvents() {
       }
       return;
     }
-    const candEl = e.target.closest('[data-ai-cand]');
-    if (candEl) {
-      const c = aiState.candidates.find((x) => x.id === candEl.dataset.aiCand);
-      if (c) applyAiCandidate(c);
-      return;
-    }
-    const recentEl = e.target.closest('[data-ai-recent]');
-    if (recentEl) {
-      applyRecentBackground(recentEl.dataset.aiRecent);
+    const backdropEl = e.target.closest('[data-act="scenes"], [data-prompt], [data-scene], [data-recent]');
+    if (backdropEl) {
+      const { prompt, scene, recent } = backdropEl.dataset;
+      const chosen = scene ? aiState.scenes[scene] : recent && recentBackdrop(recent);
+      if (!chosen) generateAi(prompt || $('scenePrompt').value.trim());
+      else if (useBackdrop(chosen) && scene) rememberBackdrop(chosen).then(() => activeTab === 'ai' && renderInspBody()).catch(() => {});
       return;
     }
     const layerEl = e.target.closest('[data-layer-id]');

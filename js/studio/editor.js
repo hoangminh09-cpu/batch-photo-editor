@@ -1,11 +1,12 @@
 /** The design editor: canvas interaction, history, saving and image operations. Panels are in panels.js. */
 import { handoff } from '../handoff.js';
 import { rubberPan } from '../rubber.js';
+import { matchGain } from '../draw.js';
 import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
 import { sdb } from './db.js';
-import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, isOpaque, makeCanvas, meanColor } from './fx.js';
+import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, isOpaque, makeCanvas } from './fx.js';
 import { applyTemplate, fitText, mainSubject, photoLayer, resizeDoc, scaleLayer } from './model.js';
 import {
   blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, layerBitmap, layoutText, loadImage, photoCanvas, preload, renderDoc, storeImage,
@@ -683,14 +684,12 @@ export function relight(l) {
   else {
     const c = makeCanvas(64, 64);
     drawBackground(c.getContext('2d'), ed.doc, 64 / Math.max(ed.doc.w, ed.doc.h));
-    const m = meanColor(c);
-    if (!m) {
+    const gain = matchGain(c);
+    if (!gain) {
       toast('Add a background first, then this matches the photo to it.', 'info');
       return;
     }
-    const lum = Math.max(1, 0.213 * m[0] + 0.715 * m[1] + 0.072 * m[2]);
-    const level = clamp((lum / 170) ** 0.35, 0.6, 1.12);
-    l.fx.gain = m.map((v) => +(level * (1 + (v / lum - 1) * 0.4)).toFixed(3));
+    l.fx.gain = gain;
   }
   commit();
 }

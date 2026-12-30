@@ -1,19 +1,10 @@
 /** Documents, layers, templates and styles. Data only: no DOM. */
 import { deepClone, uid } from '../util.js';
+import { defaultFx } from '../look.js';
 import { layoutText } from './render.js';
 
 /* --------------------------------------------------------------- layers */
-export const defaultFx = () => ({
-  adjust: { brightness: 0, contrast: 0, saturation: 0, warmth: 0, hue: 0, highlights: 0, shadows: 0, sharpen: 0 },
-  filter: { name: 'none', amount: 100 },
-  blur: { type: 'gaussian', amount: 0, angle: 0 },
-  outline: { on: false, width: 30, color: '#ffffff', blur: 0 },
-  shadow: { type: 'none', intensity: 45, spread: 35, hardness: 20, dir: 'right', flat: false, dx: 6, dy: 10, blur: 20, color: '#000000' },
-  reflection: { on: false, opacity: 40, length: 45, gap: 0, blur: 0 },
-  persp: { h: 0, v: 0 },
-  tile: { on: false, gap: 20, brick: false },
-  gain: null,
-});
+export { defaultFx };
 
 const base = (type, name, doc) => ({
   id: uid('lyr'), type, name, x: doc.w / 2, y: doc.h / 2, w: 100, h: 100, rot: 0, opacity: 100, blend: 'normal', hidden: false, locked: false, fx: defaultFx(),
@@ -90,7 +81,7 @@ const T = (text, x, y, size, color, props = {}) => ({ type: 'text', text, x, y, 
 const B = (shape, x, y, w, h, fill, props = {}) => ({ type: 'shape', shape, x, y, w, h, fill, ...props });
 const grad = (from, to, props = {}) => ({ type: 'gradient', from, to, angle: 180, ...props });
 const soft = { type: 'soft', intensity: 40, spread: 30, hardness: 15, dir: 'right' };
-const floating = { type: 'floating', intensity: 40, spread: 45, hardness: 10 };
+const floating = { type: 'floating', intensity: 16, spread: 45, hardness: 10 };
 
 /** x, y, w, h are fractions of the canvas, text size a fraction of its short side. */
 export const TEMPLATES = [
@@ -150,7 +141,8 @@ export function applyTemplate(doc, tpl) {
     subject.y = p.foot ? p.foot * doc.h - subject.h / 2 : p.y * doc.h;
     subject.rot = 0;
     const d = defaultFx();
-    subject.fx.shadow = { ...d.shadow, ...p.shadow };
+    // Own templates from before shadows were exact keep the look they were saved with.
+    subject.fx.shadow = { ...d.shadow, ...(tpl.cat === 'Mine' && { exact: false }), ...p.shadow };
     subject.fx.reflection = { ...d.reflection, on: !!p.reflection };
   }
   doc.layers = [...behind, ...(subject ? [subject] : []), ...front];
@@ -202,13 +194,6 @@ export const PALETTES = [
   ['Bold', ['#ffe14d', '#ff4b3e', '#6a5cff', '#12141a', '#ffffff']],
   ['Calm', ['#f3ede4', '#d6c6b0', '#a3b1a2', '#6f7f86', '#2f3a40']],
 ];
-
-export const SCENE_PROMPTS = {
-  Studio: ['studio white', 'pink studio', 'blue studio', 'warm orange studio'],
-  Surfaces: ['white marble', 'wooden table', 'concrete', 'kitchen tiles'],
-  Outdoors: ['beach sand', 'ocean water', 'sunset', 'forest bokeh'],
-  Mood: ['pastel shapes', 'dark luxury bokeh', 'garden leaves', 'night'],
-};
 
 /** Prompts for the optional connected AI service. */
 export const AI_TOOLS = [

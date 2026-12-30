@@ -1,13 +1,14 @@
 /** The editor's side panel. Controls carry a path (data-p) into the selected layer (L.) or design (D.). */
 import { computeCutout } from '../imageproc.js';
 import { clamp, deepClone, uid } from '../util.js';
-import { dataUrlToBlob, generateScenes, loadRecentBackgrounds, rememberBackground } from '../ai.js';
+import { backdropsPanel, makeBackdrops, recentBackdrop, rememberBackdrop } from '../backdrops.js';
+import { backgroundControls, bindControls, cap, lookGroups, makeControls } from '../look-controls.js';
 import { handoff } from '../handoff.js';
 import { isTouch, saveFiles } from '../platform.js';
-import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, SCENE_PROMPTS, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
+import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
 import { sizeList } from '../sizes.js';
 import { FONTS, SHAPES, blobToCanvas, canvasBlob, dropCaches, drawDoc, layerBitmap, loadImage, photoCanvas, renderDoc, storeImage } from './render.js';
-import { FILTERS, copyCanvas, extractPalette } from './fx.js';
+import { copyCanvas, extractPalette } from './fx.js';
 import { DEFAULTS, checkUrl, editImage, generateImages, getService, setService } from './ai-service.js';
 import { MOTIONS, drawFrame, recordVideo, videoType } from './video.js';
 import { sdb } from './db.js';
@@ -62,30 +63,11 @@ function write(path, value) {
   const l = E.selected();
   if (path[0] === 'L' && l?.type === 'text') fitText(l);
 }
-const round = (v) => Math.round(v * 100) / 100;
-
-const slide = (label, path, min, max, step = 1, fallback = 0) => {
-  const v = read(path) ?? fallback;
-  return `<div class="slider-row"><label class="field-label"><span>${label}</span><output class="val">${round(v)}</output></label>
-    <input type="range" data-p="${path}" data-reset="${fallback}" min="${min}" max="${max}" step="${step}" value="${v}" aria-label="${label}"></div>`;
-};
-const color = (label, path) => {
-  const own = [...new Set(brand.palettes.flatMap((p) => p.colors))].slice(0, 10);
-  return `<div class="field color-field"><span class="field-label">${label}</span><div class="input-row"><input type="color" class="color-input" data-p="${path}" value="${read(path) || '#000000'}" aria-label="${label}">
-    ${own.map((c) => `<button class="dot" style="background:${c}" data-setcolor="${c}" data-for="${path}" aria-label="${c}"></button>`).join('')}
-    ${window.EyeDropper ? `<button class="btn sm" data-eyedrop="${path}">Pick</button>` : ''}</div></div>`;
-};
-const choice = (path, options, fallback) => {
-  const v = read(path) ?? fallback;
-  return `<div class="seg wrap" role="group">${options.map(([id, label]) => `<button data-set="${path}" data-v="${esc(JSON.stringify(id))}" class="${v === id ? 'active' : ''}" aria-pressed="${v === id}">${label}</button>`).join('')}</div>`;
-};
-const check = (label, path) => `<label class="check"><input type="checkbox" data-p="${path}" ${read(path) ? 'checked' : ''}><span>${label}</span></label>`;
-const toggle = (label, hint, path, ic) => `<label class="switch-row">${icon(ic, 20)}<span><b>${label}</b><small>${hint}</small></span><input type="checkbox" role="switch" data-p="${path}" ${read(path) ? 'checked' : ''}></label>`;
+const { slide, color, choice, check, toggle, group } = makeControls({
+  read, open: ui.open, colors: () => [...new Set(brand.palettes.flatMap((p) => p.colors))].slice(0, 10),
+});
 const act = (id, label, ic, extra = '') => `<button class="tool-btn ${extra}" data-act="${id}">${icon(ic, 18)}<span>${label}</span></button>`;
-const group = (title, body, mark = false) =>
-  `<details class="group" data-group="${title}" ${ui.open.has(title) ? 'open' : ''}><summary>${title}${mark ? '<i class="on" title="In use"></i>' : ''}${icon('chevronDown', 15)}</summary><div class="group-body">${body}</div></details>`;
 const swatch = (attr, style, label, on) => `<button class="swatch-btn ${on ? 'active' : ''}" ${attr} aria-label="${esc(label)}" title="${esc(label)}"><span class="swatch-fill ${style ? '' : 'checker'}" style="${style}"></span></button>`;
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
 
 /* ---------------------------------------------------------------- edit */
 function editPanel() {
@@ -111,40 +93,27 @@ function editPanel() {
   }
   if (l.type === 'text') {
     const fonts = [...Object.keys(FONTS), ...brand.fonts.map((x) => x.name)];
-    out.push(group('Text', `<textarea class="input" id="textField" rows="2" data-p="L.text" aria-label="Text">${esc(l.text)}</textarea>
+    out.push(group(['Text', `<textarea class="input" id="textField" rows="2" data-p="L.text" aria-label="Text">${esc(l.text)}</textarea>
       <div class="field" style="margin-top:10px"><select class="input" data-p="L.font" aria-label="Font">${fonts.map((n) => `<option ${n === l.font ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div>
       ${slide('Size', 'L.size', 8, Math.round(Math.min(ed.doc.w, ed.doc.h) * 0.6), 1)}
       ${color('Colour', 'L.color')}
       ${choice('L.align', [['left', 'Left'], ['center', 'Centre'], ['right', 'Right']])}
       <div class="checks">${check('Bold', 'L.bold')}${check('Italic', 'L.italic')}</div>
       ${slide('Letter spacing', 'L.spacing', -0.1, 1, 0.01)}${slide('Line spacing', 'L.lineHeight', 0.7, 2.5, 0.05, 1.15)}${slide('Curve', 'L.curve', -100, 100)}
-      ${l.wrapW ? '<button class="btn sm" data-act="autowidth">Auto width</button>' : '<p class="hint">Drag a side handle to set a fixed width.</p>'}`));
-    out.push(group('Text background', `${check('Show background', 'L.box.on')}${l.box.on ? `${color('Colour', 'L.box.color')}${slide('Spread', 'L.box.pad', 0, 1.5, 0.05)}${slide('Roundness', 'L.box.radius', 0, 100)}
-      <div class="checks">${check('Wrap around lines', 'L.box.perLine')}${check('Knockout text', 'L.box.knockout')}</div>` : ''}`, l.box.on));
+      ${l.wrapW ? '<button class="btn sm" data-act="autowidth">Auto width</button>' : '<p class="hint">Drag a side handle to set a fixed width.</p>'}`]));
+    out.push(group(['Text background', `${check('Show background', 'L.box.on')}${l.box.on ? `${color('Colour', 'L.box.color')}${slide('Spread', 'L.box.pad', 0, 1.5, 0.05)}${slide('Roundness', 'L.box.radius', 0, 100)}
+      <div class="checks">${check('Wrap around lines', 'L.box.perLine')}${check('Knockout text', 'L.box.knockout')}</div>` : ''}`, l.box.on]));
   }
   if (l.type === 'shape') {
-    out.push(group('Shape', `${check('Fill', 'L.fillOn')}${color('Fill colour', 'L.fill')}${color('Border colour', 'L.stroke')}${slide('Border width', 'L.strokeW', 0, Math.round(Math.min(ed.doc.w, ed.doc.h) * 0.08))}${l.shape === 'rect' ? slide('Roundness', 'L.radius', 0, 100) : ''}`));
+    out.push(group(['Shape', `${check('Fill', 'L.fillOn')}${color('Fill colour', 'L.fill')}${color('Border colour', 'L.stroke')}${slide('Border width', 'L.strokeW', 0, Math.round(Math.min(ed.doc.w, ed.doc.h) * 0.08))}${l.shape === 'rect' ? slide('Roundness', 'L.radius', 0, 100) : ''}`]));
   }
-  const s = f.shadow;
-  out.push(group('Shadow', `${choice('L.fx.shadow.type', [['none', 'None'], ['soft', 'Soft'], ['hard', 'Hard'], ['floating', 'Floating'], ['drop', '2D']])}
-    ${s.type === 'none' ? '' : slide('Intensity', 'L.fx.shadow.intensity', 0, 100)}
-    ${s.type === 'soft' || s.type === 'hard' ? `${choice('L.fx.shadow.dir', [['left', 'Left'], ['right', 'Right'], ['front', 'Front'], ['back', 'Back']])}${choice('L.fx.shadow.flat', [[false, 'Upright'], [true, 'Lying flat']])}` : ''}
-    ${s.type === 'drop' ? `${slide('Horizontal', 'L.fx.shadow.dx', -100, 100)}${slide('Vertical', 'L.fx.shadow.dy', -100, 100)}${slide('Blur', 'L.fx.shadow.blur', 0, 100)}` : s.type === 'none' ? '' : `${slide(s.type === 'floating' ? 'Height' : 'Spread', 'L.fx.shadow.spread', 0, 100)}${slide('Hardness', 'L.fx.shadow.hardness', 0, 100)}`}
-    ${s.type === 'none' ? '' : color('Colour', 'L.fx.shadow.color')}`, s.type !== 'none'));
-  const a = 'L.fx.adjust.';
-  out.push(group('Adjust', [['Brightness', 'brightness'], ['Contrast', 'contrast'], ['Highlights', 'highlights'], ['Shadows', 'shadows'], ['Saturation', 'saturation'], ['Warmth', 'warmth'], ['Hue', 'hue']]
-    .map(([n, k]) => slide(n, a + k, -100, 100)).join('') + slide('Sharpen', a + 'sharpen', 0, 100) + '<button class="btn sm" data-act="resetadjust">Reset</button>', Object.entries(f.adjust).some(([k, v]) => v && k !== 'light')));
-  out.push(group('Filter', `${choice('L.fx.filter.name', FILTERS.map((n) => [n, cap(n)]))}${f.filter.name === 'none' ? '' : slide('Strength', 'L.fx.filter.amount', 0, 100, 1, 100)}`, f.filter.name !== 'none'));
-  out.push(group('Blur', `${choice('L.fx.blur.type', [['gaussian', 'Gaussian'], ['bokeh', 'Bokeh'], ['disc', 'Disc'], ['box', 'Box'], ['motion', 'Motion'], ['pixelate', 'Pixelate']])}${slide('Amount', 'L.fx.blur.amount', 0, 100)}${f.blur.type === 'motion' ? slide('Angle', 'L.fx.blur.angle', -90, 90) : ''}`, f.blur.amount > 0));
-  out.push(group('Outline', `${check('Show outline', 'L.fx.outline.on')}${f.outline.on ? slide('Width', 'L.fx.outline.width', 1, 100) + slide('Blur', 'L.fx.outline.blur', 0, 100) + color('Colour', 'L.fx.outline.color') : ''}`, f.outline.on));
-  out.push(group('Reflection', `${check('Show reflection', 'L.fx.reflection.on')}${f.reflection.on ? slide('Opacity', 'L.fx.reflection.opacity', 0, 100) + slide('Falloff', 'L.fx.reflection.length', 5, 100) + slide('Distance', 'L.fx.reflection.gap', -30, 100) + slide('Blur', 'L.fx.reflection.blur', 0, 100) : ''}`, f.reflection.on));
-  out.push(group('Perspective', slide('Horizontal', 'L.fx.persp.h', -100, 100) + slide('Vertical', 'L.fx.persp.v', -100, 100), !!(f.persp.h || f.persp.v)));
-  out.push(group('Position', `<div class="tool-grid six">${[['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']].map(([id, n]) => `<button class="btn sm" data-align="${id}">${n}</button>`).join('')}</div>
+  const look = lookGroups({ slide, color, choice, check }, l);
+  for (const part of ['shadow', 'adjust', 'filter', 'blur', 'outline', 'reflection', 'persp']) out.push(group(look[part]));
+  out.push(group(['Position', `<div class="tool-grid six">${[['left', 'Left'], ['center', 'Centre'], ['right', 'Right'], ['top', 'Top'], ['middle', 'Middle'], ['bottom', 'Bottom']].map(([id, n]) => `<button class="btn sm" data-align="${id}">${n}</button>`).join('')}</div>
     <div class="tool-grid six"><button class="btn sm" data-order="top">To front</button><button class="btn sm" data-order="up">Forward</button><button class="btn sm" data-order="down">Backward</button><button class="btn sm" data-order="bottom">To back</button>
     ${l.type === 'photo' ? '<button class="btn sm" data-act="fliph">Flip ↔</button><button class="btn sm" data-act="flipv">Flip ↕</button>' : ''}</div>
-    ${slide('Rotate', 'L.rot', -180, 180)}<button class="btn sm" data-act="fillcanvas">Fill canvas</button>`));
-  out.push(group('Blend and pattern', `${slide('Opacity', 'L.opacity', 0, 100, 1, 100)}${choice('L.blend', [['normal', 'Normal'], ['multiply', 'Multiply'], ['darken', 'Darken'], ['screen', 'Screen'], ['lighten', 'Lighten']])}
-    ${check('Repeat as a pattern', 'L.fx.tile.on')}${f.tile.on ? slide('Gap', 'L.fx.tile.gap', 0, 200) + check('Brick layout', 'L.fx.tile.brick') : ''}`, l.opacity < 100 || l.blend !== 'normal' || f.tile.on));
+    ${slide('Rotate', 'L.rot', -180, 180)}<button class="btn sm" data-act="fillcanvas">Fill canvas</button>`]));
+  out.push(group(look.blend));
   return `<div class="layer-head"><b>${esc(l.name)}</b><button class="icon-btn sm" data-act="duplicate" title="Duplicate" aria-label="Duplicate">${icon('duplicate', 16)}</button>
     <button class="icon-btn sm danger" data-act="delete" title="Delete" aria-label="Delete">${icon('trash', 16)}</button><button class="icon-btn sm" data-menu="style" title="More" aria-label="More options">${icon('more', 16)}</button></div>${out.join('')}`;
 }
@@ -158,23 +127,16 @@ function backgroundPanel() {
       ${COLORS.map((c) => swatch(`data-bg='{"type":"color","color":"${c}"}'`, `background:${c}`, c, bg.type === 'color' && bg.color === c)).join('')}</div>
       ${bg.type === 'color' ? color('Custom colour', 'D.bg.color') : ''}`,
     gradient: () => `<div class="swatches">${GRADIENTS.map((g) => swatch(`data-bg='${JSON.stringify(g)}'`, `background:linear-gradient(${g.from},${g.to})`, `${g.from} to ${g.to}`, bg.type === 'gradient' && bg.from === g.from && bg.to === g.to)).join('')}</div>
-      ${bg.type === 'gradient' ? `${color('From', 'D.bg.from')}${color('To', 'D.bg.to')}${bg.radial ? '' : slide('Angle', 'D.bg.angle', 0, 360, 1, 180)}${check('Radial', 'D.bg.radial')}` : ''}`,
+      ${bg.type === 'gradient' ? backgroundControls({ slide, color, check }, bg) : ''}`,
     image: () => `<button class="btn block" data-act="bgimage">${icon('upload', 15)} Upload an image</button>
       <div class="thumbs">${brand.backgrounds.map((b) => `<button data-brandbg="${b.id}" title="${esc(b.name)}"><img data-blob="${b.blobId}" alt="${esc(b.name)}"></button>`).join('')}</div>`,
-    scenes: () => `<div class="field"><textarea class="input" id="scenePrompt" rows="2" placeholder="Describe a background: “white marble”, “sunset”…" aria-label="Describe a background">${esc(ui.prompt)}</textarea></div>
-      <button class="btn primary block" data-act="scenes">${icon('sparkles', 15)} Generate 4 backgrounds</button>
-      <p class="hint">${getService() ? 'Uses your connected AI service.' : 'Drawn on this device from keywords, so results are simple. For photo-real scenes, connect a service in More, AI studio.'}</p>
-      ${ui.scenes.length ? `<div class="ai-candidates">${ui.scenes.map((c, i) => `<button class="ai-candidate" data-scene="${i}"><img src="${c.dataUrl}" alt="Background ${i + 1}"></button>`).join('')}</div>` : ''}
-      ${Object.entries(SCENE_PROMPTS).map(([n, list]) => `<div class="panel-title" style="margin-top:14px">${n}</div><div class="chips">${list.map((p) => `<button class="btn chip" data-prompt="${p}">${p}</button>`).join('')}</div>`).join('')}
-      ${recents().length ? `<div class="panel-title" style="margin-top:14px">Recent</div><div class="recent-row">${recents().map((r, i) => `<button class="recent-item" data-recent="${i}"><img src="${r.dataUrl}" alt="${esc(r.prompt)}"></button>`).join('')}</div>` : ''}`,
+    scenes: () => backdropsPanel(ui),
   };
   return `<div class="seg" role="group">${[['color', 'Colour'], ['gradient', 'Gradient'], ['image', 'Image'], ['scenes', 'AI']].map(([id, n]) => `<button data-bgtab="${id}" class="${ui.bg === id ? 'active' : ''}">${n}</button>`).join('')}</div>
     <div style="margin-top:14px">${parts[ui.bg]()}</div>
-    ${bg.type === 'image' ? `<div class="panel-title" style="margin-top:18px">Background image</div>${slide('Zoom', 'D.bg.zoom', 100, 300, 1, 100)}${slide('Left / right', 'D.bg.px', 0, 100, 1, 50)}${slide('Up / down', 'D.bg.py', 0, 100, 1, 50)}
-      ${slide('Blur', 'D.bg.blur', 0, 100)}${slide('Brightness', 'D.bg.adjust.brightness', -100, 100)}${slide('Saturation', 'D.bg.adjust.saturation', -100, 100)}${slide('Warmth', 'D.bg.adjust.warmth', -100, 100)}
+    ${bg.type === 'image' ? `<div class="panel-title" style="margin-top:18px">Background image</div>${backgroundControls({ slide, color, check }, bg)}
       <button class="btn sm" data-act="savebg">${icon('store', 14)} Save to brand library</button>` : ''}`;
 }
-const recents = () => loadRecentBackgrounds();
 
 async function setBackgroundBlob(blob) {
   const c = await blobToCanvas(blob, 2400);
@@ -187,20 +149,13 @@ export async function makeScenes(prompt) {
   ui.prompt = prompt || 'studio white';
   ui.bg = 'scenes';
   await E.editing('Creating backgrounds…', async () => {
-    if (getService()) {
-      const blobs = await generateImages(`Empty background scene for a product photo, no products, no text, no people: ${withVoice(ui.prompt)}. Leave clear space in the middle.`, ed.doc.w, ed.doc.h, 4);
-      ui.scenes = await Promise.all(blobs.map(async (blob, i) => {
-        const c = await blobToCanvas(blob, 256);
-        return { id: uid('scene'), prompt: ui.prompt, seed: i, blob, dataUrl: c.toDataURL('image/jpeg', 0.7) };
-      }));
-    } else ui.scenes = await generateScenes(ui.prompt, 4);
+    ui.scenes = await makeBackdrops(ui.prompt, ed.doc.w, ed.doc.h);
     await useScene(ui.scenes[0]);
   });
   renderPanel();
 }
 async function useScene(s) {
-  const c = await blobToCanvas(s.blob, 160);
-  rememberBackground({ ...s, dataUrl: s.blob.size < 3e5 ? s.dataUrl : c.toDataURL('image/jpeg', 0.7) });
+  await rememberBackdrop(s);
   await setBackgroundBlob(s.blob);
 }
 
@@ -522,10 +477,6 @@ const ACTIONS = {
     const c = l.type === 'photo' ? copyCanvas(photoCanvas(l)) : copyCanvas(layerBitmap(l, 1).canvas);
     return saveToBrand('logos', { name: l.name, blobId: await storeImage(c) });
   },
-  resetadjust(l) {
-    l.fx.adjust = { ...defaultFx().adjust, light: l.fx.adjust.light }; // that switch is not in this group
-    E.commit();
-  },
   autowidth(l) {
     l.wrapW = 0;
     fitText(l);
@@ -637,12 +588,6 @@ const ACTIONS = {
   },
 };
 
-function applyColor(path, value) {
-  write(path, value);
-  E.commit();
-  renderPanel();
-}
-
 const useColor = (c) => {
   const l = E.selected();
   if (l?.type === 'text') l.color = c;
@@ -660,17 +605,7 @@ async function onClick(e) {
   else if (d.act) {
     await runAction(d.act);
   } else if (d.goto) setTab(d.goto);
-  else if (d.set) {
-    write(d.set, JSON.parse(d.v));
-    if (d.set === 'L.fx.shadow.type') l.fx.shadow.hardness = { soft: 15, hard: 85, floating: 20 }[l.fx.shadow.type] ?? l.fx.shadow.hardness;
-    if (d.set === 'L.fx.blur.type' && !l.fx.blur.amount) l.fx.blur.amount = 30;
-    E.commit();
-    renderPanel();
-  } else if (d.setcolor) applyColor(d.for, d.setcolor);
-  else if (d.eyedrop) {
-    const r = await new window.EyeDropper().open().catch(() => null);
-    if (r) applyColor(d.eyedrop, r.sRGBHex);
-  } else if (d.align) E.alignTo(l, d.align);
+  else if (d.align) E.alignTo(l, d.align);
   else if (d.order) E.reorder(l, d.order);
   else if (d.bgtab) {
     ui.bg = d.bgtab;
@@ -684,7 +619,7 @@ async function onClick(e) {
     await useScene(ui.scenes[d.scene]);
     renderPanel();
   } else if (d.recent) {
-    await setBackgroundBlob(dataUrlToBlob(recents()[d.recent].dataUrl));
+    await setBackgroundBlob(recentBackdrop(d.recent).blob);
     renderPanel();
   } else if (d.brandbg) {
     ed.doc.bg = { type: 'image', blobId: brand.backgrounds.find((x) => x.id === d.brandbg).blobId, zoom: 100, px: 50, py: 50, blur: 0 };
@@ -767,10 +702,13 @@ export function bindPanels() {
     if (b) setTab(b.dataset.tab);
   });
   panel.addEventListener('click', (e) => onClick(e).catch(fail));
-  panel.addEventListener('toggle', (e) => {
-    const g = e.target.dataset?.group;
-    if (g) ui.open[e.target.open ? 'add' : 'delete'](g);
-  }, true);
+  bindControls(panel, {
+    read, write, open: ui.open, live: E.draw, commit: E.commit, refresh: renderPanel,
+    reset(part) {
+      const { fx } = E.selected();
+      fx[part] = { ...defaultFx()[part], ...(part === 'adjust' && { light: fx.adjust.light }) }; // that switch is not one of the sliders
+    },
+  });
   panel.addEventListener('input', (e) => {
     const t = e.target;
     if (t.id === 'sizeSearch') {
@@ -781,10 +719,6 @@ export function bindPanels() {
     else if (t.id === 'secs') {
       ui.seconds = +t.value;
       t.parentElement.querySelector('output').textContent = `${t.value} s`;
-    } else if (t.dataset.p && t.type !== 'checkbox' && t.tagName !== 'SELECT') {
-      write(t.dataset.p, t.type === 'range' ? +t.value : t.value);
-      if (t.type === 'range') t.closest('.slider-row').querySelector('output').textContent = round(+t.value);
-      E.draw();
     }
   });
   panel.addEventListener('change', (e) => {
@@ -792,20 +726,6 @@ export function bindPanels() {
     if (t.id === 'brandVoice') {
       brand.voice = t.value.trim();
       saveBrand();
-    } else if (t.dataset.p) {
-      if (t.type === 'checkbox') write(t.dataset.p, t.checked);
-      else if (t.tagName === 'SELECT') write(t.dataset.p, t.value);
-      E.commit();
-      if (t.type === 'checkbox') renderPanel();
-    }
-  });
-  // Double-click a slider to reset it.
-  panel.addEventListener('dblclick', (e) => {
-    const t = e.target;
-    if (t.type === 'range' && t.dataset.reset !== undefined) {
-      t.value = t.dataset.reset;
-      t.dispatchEvent(new Event('input', { bubbles: true }));
-      t.dispatchEvent(new Event('change', { bubbles: true }));
     }
   });
   let dragged = null;

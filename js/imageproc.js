@@ -1,12 +1,11 @@
 import { clamp } from './util.js';
 import { findSubject } from './matte.js';
-import { applyLight, measureLight } from './light.js';
 
 export const MAX_ITEMS = 250;
 export const CONCURRENCY = window.matchMedia('(pointer: coarse)').matches ? 2 : 3;
 export const MAX_EXPORT_SIDE = 4096;
 /** Cut-outs are made and stored at this size. Exports use them as a mask on the full photo. */
-const CUTOUT_SIDE = 1400;
+export const CUTOUT_SIDE = 1400;
 
 export const BG_PRESETS = [
   { id: 'transparent', group: 'essentials', label: 'Transparent', bg: { type: 'color', color: [0, 0, 0, 0] }, swatch: 'checker' },
@@ -37,8 +36,7 @@ export function defaultDoc() {
     background: { type: 'color', color: [255, 255, 255, 1], presetId: 'white' },
     placement: { type: 'center', insetPct: 4, mode: 'fit', rotation: 0, flipH: false },
     outputSize: { type: 'custom', width: 1512, height: 1512 },
-    adjust: { brightness: 0, contrast: 0, saturation: 0, blur: 0 },
-    shadow: { type: 'soft', intensity: 35, blur: 18, dx: 0, dy: 12 },
+    fx: { shadow: { type: 'drop', intensity: 35, blur: 6.5, dx: 0, dy: 1.7 } }, // see look.js
     layers: [],
   };
 }
@@ -226,24 +224,6 @@ function makeCanvas(w, h) {
   c.width = Math.max(1, Math.round(w));
   c.height = Math.max(1, Math.round(h));
   return c;
-}
-
-function drawCover(ctx, bmp, w, h) {
-  const bw = bmp.width;
-  const bh = bmp.height;
-  const s = Math.max(w / bw, h / bh);
-  const dw = bw * s;
-  const dh = bh * s;
-  ctx.drawImage(bmp.src, (w - dw) / 2, (h - dh) / 2, dw, dh);
-}
-
-function drawContain(ctx, bmp, w, h) {
-  const bw = bmp.width;
-  const bh = bmp.height;
-  const s = Math.min(w / bw, h / bh);
-  const dw = bw * s;
-  const dh = bh * s;
-  ctx.drawImage(bmp.src, (w - dw) / 2, (h - dh) / 2, dw, dh);
 }
 
 /**
@@ -639,22 +619,6 @@ function refineMask({ data: d, width: W, height: H }, { alpha, side }) {
   return out;
 }
 
-let filterWorks = null;
-/** WebKit (every iPhone browser) can accept ctx.filter and silently ignore it. */
-function canvasFilterWorks() {
-  if (filterWorks === null) {
-    const src = makeCanvas(1, 1);
-    const sctx = src.getContext('2d');
-    sctx.fillStyle = '#fff';
-    sctx.fillRect(0, 0, 1, 1);
-    const ctx = makeCanvas(1, 1).getContext('2d');
-    ctx.filter = 'brightness(0)';
-    ctx.drawImage(src, 0, 0);
-    filterWorks = ctx.getImageData(0, 0, 1, 1).data[0] < 10;
-  }
-  return filterWorks;
-}
-
 /** One horizontal box-blur pass over premultiplied RGBA rows. */
 function boxBlurRows(src, dst, w, h, size) {
   const lead = Math.floor(size / 2); // pixels ahead of the centre
@@ -733,126 +697,6 @@ export function applyAdjustInPlace(canvas, adjust = {}, blurPx = 0) {
   ctx.putImageData(img, 0, 0);
 }
 
-export function adjustFilterString(adjust = {}) {
-  const b = 1 + (adjust.brightness || 0) / 100;
-  const c = 1 + (adjust.contrast || 0) / 100;
-  const s = 1 + (adjust.saturation || 0) / 100;
-  const blur = Math.max(0, adjust.blur || 0);
-  const parts = [];
-  if (b !== 1) parts.push(`brightness(${b})`);
-  if (c !== 1) parts.push(`contrast(${c})`);
-  if (s !== 1) parts.push(`saturate(${s})`);
-  if (blur > 0) parts.push(`blur(${blur}px)`);
-  return parts.length ? parts.join(' ') : 'none';
-}
-
-function fontStack(font) {
-  switch (font) {
-    case 'Georgia':
-      return 'Georgia, "Times New Roman", serif';
-    case 'Arial':
-      return 'Arial, Helvetica, sans-serif';
-    case 'Impact':
-      return 'Impact, "Arial Black", sans-serif';
-    case 'Courier New':
-      return '"Courier New", Courier, monospace';
-    case 'Times New Roman':
-      return '"Times New Roman", Times, serif';
-    default:
-      return '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif';
-  }
-}
-
-function drawStar(ctx, cx, cy, outer, inner, points) {
-  ctx.beginPath();
-  const n = Math.max(3, Math.round(points)) * 2;
-  for (let i = 0; i < n; i++) {
-    const r = i % 2 === 0 ? outer : inner;
-    const a = (Math.PI / points) * i - Math.PI / 2;
-    const x = cx + Math.cos(a) * r;
-    const y = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(x, y);
-    else ctx.lineTo(x, y);
-  }
-  ctx.closePath();
-}
-
-function roundedRectPath(ctx, x, y, w, h, r) {
-  const rr = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + rr, y);
-  ctx.arcTo(x + w, y, x + w, y + h, rr);
-  ctx.arcTo(x + w, y + h, x, y + h, rr);
-  ctx.arcTo(x, y + h, x, y, rr);
-  ctx.arcTo(x, y, x + w, y, rr);
-  ctx.closePath();
-}
-
-function drawOverlayLayer(ctx, layer, outW, outH, getBlob, bitmaps) {
-  const cx = (layer.x ?? 0.5) * outW;
-  const cy = (layer.y ?? 0.5) * outH;
-  ctx.save();
-  ctx.globalAlpha = clamp(layer.opacity ?? 1, 0, 1);
-  ctx.translate(cx, cy);
-  ctx.rotate(((layer.rot || 0) * Math.PI) / 180);
-
-  if (layer.type === 'text') {
-    const px = Math.max(1, (layer.size ?? 0.08) * outH);
-    const weight = layer.bold ? '700' : '400';
-    const style = layer.italic ? 'italic ' : '';
-    ctx.font = `${style}${weight} ${px}px ${fontStack(layer.font)}`;
-    ctx.textAlign = layer.align || 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = layer.color || '#111111';
-    try {
-      ctx.letterSpacing = `${(layer.letterSpacing || 0) * px}px`;
-    } catch {
-      /* ignore */
-    }
-    const lines = String(layer.text ?? '').split('\n');
-    const lh = px * (layer.lineHeight || 1.15);
-    const startY = -((lines.length - 1) * lh) / 2;
-    lines.forEach((line, i) => ctx.fillText(line, 0, startY + i * lh));
-  } else if (layer.type === 'shape') {
-    const w = (layer.w ?? 0.28) * outW;
-    const h = (layer.h ?? 0.28) * outH;
-    ctx.fillStyle = layer.fill || '#2563eb';
-    if (layer.shape === 'ellipse') {
-      ctx.beginPath();
-      ctx.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2);
-      ctx.fill();
-    } else if (layer.shape === 'star') {
-      drawStar(ctx, 0, 0, Math.min(w, h) / 2, (Math.min(w, h) / 2) * clamp(layer.innerRatio ?? 0.45, 0.1, 0.95), layer.points || 5);
-      ctx.fill();
-    } else {
-      roundedRectPath(ctx, -w / 2, -h / 2, w, h, (layer.radius ?? 0.12) * Math.min(w, h));
-      ctx.fill();
-    }
-  } else if (layer.type === 'image') {
-    const bmp = bitmaps?.get(layer.blobId) || null;
-    if (bmp) {
-      const w = (layer.w ?? 0.25) * outW;
-      const h = w / (layer.aspect || 1);
-      ctx.drawImage(bmp.src, -w / 2, -h / 2, w, h);
-    }
-  }
-  ctx.restore();
-}
-
-/** The photo itself with the cut-out as its mask, or null if the cut-out already has enough pixels for this width. */
-function fullSizeCutout(photo, cutout, width) {
-  const most = Math.min(1, MAX_EXPORT_SIDE / Math.max(photo.width, photo.height));
-  const w = Math.min(Math.ceil(width), Math.round(photo.width * most));
-  if (w <= cutout.width) return null;
-  const canvas = makeCanvas(w, (w * photo.height) / photo.width);
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(photo.src, 0, 0, canvas.width, canvas.height);
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.drawImage(cutout.src, 0, 0, canvas.width, canvas.height);
-  return canvas;
-}
-
 /** Pixel size of a "Subject box" export at 1x. */
 export function subjectBoxSize({ cutoutBox: b, sourceDims: d }) {
   const up = Math.max(1, Math.max(d.width, d.height) / CUTOUT_SIDE);
@@ -899,243 +743,6 @@ export function placeSubject(box, cutW, cutH, outW, outH, placement) {
   return { s, x: x - b.x * s, y: y - b.y * s, cx: x + (b.w * s) / 2, cy: y + (b.h * s) / 2 };
 }
 
-const lightOf = new WeakMap(); // blob -> gain, so previews and exports of a photo always agree
-/** How much "Improve lighting" brightens this photo; 1 when it is off. */
-function lightFor(doc, blob, bmp) {
-  if (!doc.adjust?.light) return 1;
-  if (!lightOf.has(blob)) lightOf.set(blob, measureLight(bmp.src, bmp.width, bmp.height));
-  return lightOf.get(blob);
-}
-
-/**
- * Renders an item to a canvas using its doc.
- * opts: { maxDim, upscale }
- */
-export async function renderItem(item, getBlob, opts = {}) {
-  const leases = [];
-  const load = async (blob, side) => {
-    const image = await acquireImage(blob, side);
-    leases.push(image);
-    return image;
-  };
-  try {
-    return await composeItem(item, getBlob, opts, load);
-  } finally {
-    for (const l of leases) l.release();
-  }
-}
-
-async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
-  // Previews draw from downscaled copies instead of the full-size photo.
-  const side = !maxDim ? 0 : maxDim <= 480 ? 512 : maxDim <= 1100 ? 1200 : 0;
-  const doc = item.doc;
-  const srcBlob = getBlob(item.sourceBlobId);
-  if (!srcBlob) throw new Error('Source image blob missing');
-  const srcBmp = await load(srcBlob, side);
-  const srcW = srcBmp.width;
-  const srcH = srcBmp.height;
-
-  const bgType = doc.background?.type || 'color';
-  let cutBmp = null;
-  if (bgType !== 'original' && item.cutoutBlobId) {
-    const cb = getBlob(item.cutoutBlobId);
-    if (cb) {
-      try {
-        // A subject-box crop magnifies the cut-out, so it needs every pixel.
-        cutBmp = await load(cb, doc.outputSize?.type === 'subjectBox' ? 0 : side);
-      } catch {
-        cutBmp = null;
-      }
-    }
-  }
-
-  // Output canvas size in document space
-  let outW = srcW;
-  let outH = srcH;
-  const os = doc.outputSize || { type: 'original' };
-  if (os.type === 'custom' && os.width > 0 && os.height > 0) {
-    outW = Math.round(os.width);
-    outH = Math.round(os.height);
-  } else if (os.type === 'subjectBox' && item.cutoutBox && cutBmp) {
-    // The box is measured on the cut-out, which can be smaller than the photo.
-    outW = Math.round((item.cutoutBox.w * srcW) / cutBmp.width);
-    outH = Math.round((item.cutoutBox.h * srcW) / cutBmp.width);
-  }
-
-  let scale = upscale;
-  if (maxDim) scale = Math.min(scale, maxDim / Math.max(outW, outH));
-  const cap = Math.min(1, MAX_EXPORT_SIDE / Math.max(outW * scale, outH * scale));
-  scale *= cap;
-
-  const cw = Math.max(1, Math.round(outW * scale));
-  const ch = Math.max(1, Math.round(outH * scale));
-  const canvas = makeCanvas(cw, ch);
-  const ctx = canvas.getContext('2d');
-  const devScale = cw / outW; // includes upscale + preview scaling
-
-  const bg = doc.background || { type: 'color', color: [0, 0, 0, 0] };
-
-  if (bgType === 'original') {
-    ctx.save();
-    ctx.scale(devScale, devScale);
-    drawCover(ctx, srcBmp, outW, outH);
-    ctx.restore();
-    applyLight(canvas, lightFor(doc, srcBlob, srcBmp));
-  } else {
-    // Background fill
-    ctx.save();
-    ctx.scale(devScale, devScale);
-    if (bg.type === 'color') {
-      const [r, g, b, a = 1] = bg.color || [0, 0, 0, 0];
-      if (a > 0) {
-        ctx.fillStyle = `rgba(${r},${g},${b},${a})`;
-        ctx.fillRect(0, 0, outW, outH);
-      }
-    } else if (bg.type === 'gradient') {
-      const { from = [255, 255, 255], to = [220, 220, 220] } = bg;
-      const g = ctx.createLinearGradient(0, 0, 0, outH);
-      g.addColorStop(0, `rgb(${from.join(',')})`);
-      g.addColorStop(1, `rgb(${to.join(',')})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 0, outW, outH);
-    } else if (bg.type === 'image') {
-      const blob = getBlob(bg.blobId);
-      if (blob) {
-        try {
-          const bmp = await load(blob, side);
-          drawCover(ctx, bmp, outW, outH);
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-    ctx.restore();
-
-    // Subject
-    ctx.save();
-    ctx.scale(devScale, devScale);
-    const placement = doc.placement || { type: 'center', insetPct: 4, mode: 'fit' };
-    const sh = doc.shadow || { type: 'none' };
-    if (cutBmp) {
-      if (sh.type && sh.type !== 'none') {
-        const intensity = clamp((sh.intensity ?? 35) / 100, 0, 1);
-        const mult = sh.type === 'floating' ? 1.8 : sh.type === 'hard' ? 0.5 : 1;
-        ctx.shadowColor = `rgba(0,0,0,${intensity})`;
-        ctx.shadowBlur = (sh.blur ?? 18) * mult * devScale;
-        ctx.shadowOffsetX = (sh.dx ?? 0) * mult * devScale;
-        ctx.shadowOffsetY = (sh.dy ?? 12) * mult * devScale;
-      }
-      const cwCut = cutBmp.width;
-      const chCut = cutBmp.height;
-
-      const rot = placement.rotation || 0;
-      const flipH = !!placement.flipH;
-      const box = os.type === 'subjectBox' && item.cutoutBox;
-      // Size of the whole photo frame on the canvas
-      let dw = outW;
-      let dh = outH;
-      let at = { x: 0, y: 0, cx: outW / 2, cy: outH / 2 };
-      if (box) {
-        dw = (outW * cwCut) / box.w;
-      } else if (placement.type !== 'original' || outW !== srcW || outH !== srcH) {
-        // "Original" keeps the photo's own framing, so there the whole photo is placed.
-        at = placement.type === 'original'
-          ? placeSubject(null, cwCut, chCut, outW, outH, { mode: placement.mode, insetPct: 0 })
-          : placeSubject(item.cutoutBox, cwCut, chCut, outW, outH, placement);
-        dw = cwCut * at.s;
-        dh = chCut * at.s;
-      }
-      // Exports that need more pixels than the cut-out has take them from the photo.
-      const sharp = !maxDim && fullSizeCutout(srcBmp, cutBmp, dw * devScale);
-      const gain = lightFor(doc, getBlob(item.cutoutBlobId), cutBmp);
-      let own = sharp; // a canvas of our own, which can be changed
-      if (gain > 1 && !own) {
-        own = makeCanvas(cwCut, chCut);
-        own.getContext('2d').drawImage(cutBmp.src, 0, 0, cwCut, chCut);
-      }
-      if (own) applyLight(own, gain);
-      const subject = own || cutBmp.src;
-      const drawFn = () => {
-        if (box) {
-          const k = sharp ? sharp.width / cwCut : 1;
-          ctx.drawImage(subject, box.x * k, box.y * k, box.w * k, box.h * k, 0, 0, outW, outH);
-        } else ctx.drawImage(subject, at.x, at.y, dw, dh);
-      };
-      if (rot) {
-        // About the subject's centre, which a flip moves to the other side.
-        const cx = flipH ? outW - at.cx : at.cx;
-        ctx.translate(cx, at.cy);
-        ctx.rotate((rot * Math.PI) / 180);
-        ctx.translate(-cx, -at.cy);
-      }
-      if (flipH) {
-        ctx.translate(outW, 0);
-        ctx.scale(-1, 1);
-      }
-      drawFn();
-      if (own) releaseCanvas(own);
-    } else {
-      // No cutout: show the source photo fitted into the canvas
-      ctx.save();
-      const inset = clamp(placement.insetPct ?? 4, 0, 45) / 100;
-      ctx.translate(outW * inset, outH * inset);
-      const [w, h] = [outW * (1 - 2 * inset), outH * (1 - 2 * inset)];
-      const gain = lightFor(doc, srcBlob, srcBmp);
-      if (gain > 1) {
-        const own = makeCanvas(w * devScale, h * devScale);
-        const octx = own.getContext('2d');
-        octx.imageSmoothingQuality = 'high';
-        drawContain(octx, srcBmp, own.width, own.height);
-        applyLight(own, gain);
-        ctx.drawImage(own, 0, 0, w, h);
-        releaseCanvas(own);
-      } else drawContain(ctx, srcBmp, w, h);
-      ctx.restore();
-    }
-    ctx.restore();
-  }
-
-  // Overlay layers
-  ctx.save();
-  ctx.scale(devScale, devScale);
-  const bitmaps = new Map();
-  for (const layer of doc.layers || []) {
-    if (layer.type === 'image' && layer.blobId && !bitmaps.has(layer.blobId)) {
-      const b = getBlob(layer.blobId);
-      if (b) {
-        try {
-          bitmaps.set(layer.blobId, await load(b, side));
-        } catch {
-          /* ignore */
-        }
-      }
-    }
-  }
-  for (const layer of doc.layers || []) drawOverlayLayer(ctx, layer, outW, outH, getBlob, bitmaps);
-  ctx.restore();
-
-  // Adjust filter pass
-  const filter = adjustFilterString(doc.adjust || {});
-  if (filter !== 'none') {
-    const blurAmount = Math.max(0, doc.adjust?.blur || 0) * devScale;
-    if (!canvasFilterWorks()) {
-      applyAdjustInPlace(canvas, doc.adjust, blurAmount);
-      return canvas;
-    }
-    const tmp = makeCanvas(cw, ch);
-    const tctx = tmp.getContext('2d');
-    const blurPx = blurAmount;
-    const b = 1 + (doc.adjust?.brightness || 0) / 100;
-    const c = 1 + (doc.adjust?.contrast || 0) / 100;
-    const s = 1 + (doc.adjust?.saturation || 0) / 100;
-    tctx.filter = `brightness(${b}) contrast(${c}) saturate(${s})${blurPx ? ` blur(${blurPx}px)` : ''}`;
-    tctx.drawImage(canvas, 0, 0);
-    releaseCanvas(canvas);
-    return tmp;
-  }
-  return canvas;
-}
-
 export function canvasToBlob(canvas, mime = 'image/png', quality = 0.92) {
   if (mime === 'image/jpeg') {
     // JPEG has no transparency: without this, see-through areas turn black.
@@ -1178,9 +785,4 @@ export function extForMime(mime) {
 
 export function isSupportedImage(file) {
   return /^image\/(png|jpe?g|webp|avif|gif|bmp|hei[cf])$/i.test(file.type || '') || /\.(png|jpe?g|webp|avif|gif|bmp|hei[cf])$/i.test(file.name || '');
-}
-
-export async function renderThumbnail(item, getBlob, maxDim = 220) {
-  const canvas = await renderItem(item, getBlob, { maxDim });
-  return canvas;
 }

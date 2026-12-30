@@ -21,12 +21,12 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. For close-ups where the model finds no subject, the background colours are learned from neighbouring photos in the section and removed where they reach the photo's edge; otherwise the whole photo is kept. **Redo cut-out** (select photos, then *More*) runs the model again on existing photos. |
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
 | **Enhance** | In a photo's menu, or select photos, then *More*. One photo opens the same tool as in the photo editor, with its before / after view. Several run in the background, one after the other, while you go on editing: a bar shows the progress, pauses for cut-outs and exports, and offers to continue if the page was closed. Photos of 2048 px or more are left out unless you include them. *Quick look* compares with the original, and *Remove enhancement* goes back to it. |
-| **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. New photos start on white; use any other background as the default for new imports. |
-| **AI backgrounds** | Prompt → 2 generated scene candidates + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). |
+| **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Gradients have an angle and own colours; images can be zoomed, moved, blurred and recoloured. New photos start on white; use any other background as the default for new imports. |
+| **AI backgrounds** | The same panel in both editors: prompt → 4 scenes + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). With an AI service connected in the photo editor, that service makes them. |
 | **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation and flip. **Resize** keeps each photo's own size, crops to the product, or sets a size you type or pick from the list of 57. New photos start centred with 4% padding at 1512 × 1512. |
-| **Adjust & shadow** | *Improve lighting* brightens dark photos: each is measured on its own, and only the product changes. Brightness, contrast, saturation, blur; shadow styles None / Soft / Hard / Floating with intensity, softness and offsets. New photos start with Soft. |
+| **Adjust & shadow** | The photo editor's effects, for every selected photo at once: *Improve lighting* (each photo is measured on its own), *Match background*, 8 colour sliders, filters, blurs, outline, reflection, perspective, blend modes, pattern, and soft, hard, floating and 2D shadows. They change the product, not the background. New photos start with a light 2D shadow. |
 | **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
-| **Apply to all** | Copy the look (background, placement, output size, shadow, adjustments, layers) from one image to every other image — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. |
+| **Apply to all** | Copy the look (background, placement, output size, shadow, effects, layers) from one image to every other image — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. |
 | **Selection** | Click, Ctrl/Cmd-click to toggle, Shift-click for range, Ctrl+A for all, a whole section from its menu, duplicate (Ctrl+D), delete, rename, quick look. On phones, tap **Select** or long-press a photo; the bottom bar then changes to Edit, Fix cut-out, Apply to all and More. |
 | **Projects** | Autosave to IndexedDB, project picker screen, rename, delete, and `?projectId=…` deep links. |
 | **Export** | PNG / JPG / WebP / auto format, optional 2–4× upscale, export all / selected / one section, live progress with cancel, waits for cut-outs that are still being made, and a single `.zip` download (built in JS, no libraries). |
@@ -248,8 +248,13 @@ re-photoroom/
 └── js/
     ├── app.js          UI controller: grid, inspector tabs, modals, export, import, drag & drop
     ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
+    ├── look.js         The look settings of a batch photo, and how older batches translate to them
+    ├── look-controls.js   Effect and background controls, for both editors
+    ├── draw.js         Draws effects, shadows and backgrounds, for both editors
+    ├── render-item.js  Draws a batch photo
+    ├── backdrops.js    AI backgrounds panel, for both editors
     ├── merge.js        Combines edits made to one batch in two tabs
-    ├── imageproc.js    Canvas pipeline: cut-out, render composite, presets, layer defaults
+    ├── imageproc.js    Image cache, cut-out, placement, presets, layer defaults
     ├── light.js        Improve lighting
     ├── sizes.js        Ready-made sizes, for Batch and the photo editor
     ├── matte*.js       On-device cut-out model: choice, download, worker
@@ -267,7 +272,7 @@ re-photoroom/
         ├── panels.js, ui.js   Side panels and shared controls
         ├── tools.js    Full-screen cut-out, retouch and crop
         ├── model.js    Layers, templates, text styles
-        ├── render.js   Draws a design: shadows, text, shapes, effects
+        ├── render.js   Draws a design: text, shapes, layers and their caches
         ├── fx.js, inpaint-worker.js   Pixel effects and retouch fill
         ├── enhance.js, enhance-worker.js   AI clean-up
         ├── picker.js, picker-worker.js   Finds what was tapped
@@ -286,8 +291,9 @@ item = {
     background: { type: 'transparent' | 'color' | 'gradient' | 'image' | 'original', ... },
     placement:  { type: 'center' | 'original', insetPct, ignoreCropped, mode: 'fit' | 'fill', rotation, flipH },
     outputSize: { type: 'original' | 'subjectBox' | 'custom', width?, height? },
-    adjust:     { light, brightness, contrast, saturation, blur },
-    shadow:     { type, intensity, blur, dx, dy },
+    fx:         { adjust, filter, blur, outline, shadow, reflection, persp, tile, match }, // only what was changed, see js/look.js
+    opacity, blend,
+    // batches from before December 2026: shadow in pixels, adjust for the whole picture
     layers:     [ { type: 'text' | 'shape' | 'image', x, y, rot, opacity, ... } ],
   },
 }
@@ -310,7 +316,7 @@ Point it at your own backend / image-generation API, return the same shape, and 
 | Demo implementation | Production swap |
 | --- | --- |
 | Procedural seeded scenes (`generateScenes` in `js/ai.js`) | Text-to-image API |
-| Canvas drop shadows (`renderItem` in `js/imageproc.js`) | Depth-aware shadow model using the same `shadow` doc fields |
+| Canvas shadows (`layerShadow` in `js/draw.js`) | Depth-aware shadow model using the same `fx.shadow` fields |
 | High-quality resampling for 2–4× upscale | AI upscaler behind the same export option |
 
 ---

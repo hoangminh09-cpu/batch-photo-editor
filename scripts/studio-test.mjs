@@ -216,7 +216,7 @@ const scenarios = {
     for (const k of ['brightness', 'contrast', 'highlights', 'shadows', 'saturation', 'warmth', 'hue', 'sharpen']) {
       await page.changes(k, () => page.slide(`L.fx.adjust.${k}`, 60), 0.01);
     }
-    await page.click('[data-act="resetadjust"]');
+    await page.click('[data-resetlook="adjust"]');
     await page.openGroup('Filter');
     for (const k of ['noir', 'fade', 'mono', 'process', 'tonal', 'chrome', 'sepia', 'none']) await page.changes(`filter ${k}`, () => page.click(`[data-set="L.fx.filter.name"][data-v='"${k}"']`));
     await page.openGroup('Blur');
@@ -439,7 +439,7 @@ const scenarios = {
     check((await lit.isChecked()) && (await page.layer()).fx.adjust.light === true, 'the lighting switch should be on');
     check(!(await page.locator('[data-group="Adjust"] summary .on').count()), 'the switch is not one of the sliders');
     await page.openGroup('Adjust');
-    await page.click('[data-act="resetadjust"]');
+    await page.click('[data-resetlook="adjust"]');
     check(await lit.isChecked(), 'resetting the sliders should leave the switch alone');
     await page.shot('lighting');
     await page.click('.switch-row');
@@ -1596,7 +1596,7 @@ const scenarios = {
     await page.waitForFunction(() => window.__rePhotoroom?.store.project);
     const want = await page.evaluate(async () => {
       const { store } = window.__rePhotoroom;
-      const { renderItem } = await import('./js/imageproc.js');
+      const { renderItem } = await import('./js/render-item.js');
       const grey = { type: 'color', color: [200, 210, 220, 1] };
       const cases = {
         'soft shadow': {},
@@ -1607,6 +1607,10 @@ const scenarios = {
         'whole photo': { whole: true, background: grey, placement: { type: 'center', insetPct: 10, rotation: 30, flipH: true } },
         'framed as shot, filled': { background: grey, outputSize: { type: 'custom', width: 1200, height: 800 }, placement: { type: 'original', mode: 'fill', insetPct: 4, rotation: 15 } },
         'darker and blurred': { background: grey, adjust: { brightness: -25, contrast: 15, saturation: -30, blur: 6 } },
+        'new photo': { fx: { shadow: { type: 'drop', intensity: 35, blur: 6.5, dx: 0, dy: 1.7 } } },
+        'on the floor, matched': { background: { type: 'gradient', from: [255, 200, 120], to: [120, 60, 40], angle: 45 }, placement: { type: 'center', insetPct: 20, flipH: true }, fx: { match: true, shadow: { type: 'soft', dir: 'left', hardness: 15 } } },
+        'many effects': { background: grey, opacity: 85, placement: { type: 'center', insetPct: 18, rotation: 10 }, fx: { adjust: { warmth: 40, shadows: 30, light: true }, filter: { name: 'fade' }, outline: { on: true, width: 40, color: '#ffffff' }, shadow: { type: 'floating' }, reflection: { on: true }, persp: { h: 20 } } },
+        'original, filtered': { background: { type: 'original' }, fx: { filter: { name: 'chrome' }, adjust: { hue: 30 } } },
       };
       await store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(Object.keys(cases).length));
       while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
@@ -1614,6 +1618,7 @@ const scenarios = {
       for (const [i, [name, { whole, ...look }]] of Object.entries(cases).entries()) {
         const item = store.allItemsInOrder()[i];
         if (whole) store.setManualCutout(item.id, { whole: true });
+        delete item.doc.fx; // the older settings only count without it
         Object.assign(item.doc, look);
         const c = await renderItem(item, store.getBlob);
         const small = document.createElement('canvas');
@@ -1667,7 +1672,7 @@ const scenarios = {
       const r = await page.evaluate(async ([kind, then]) => {
         const old = await import('/scripts/old-looks.js');
         const now = kind === 'batch'
-          ? await old.batchSheet((await import('./js/imageproc.js')).renderItem)
+          ? await old.batchSheet((await import('./js/render-item.js')).renderItem)
           : await old.designSheet(await import('./js/studio/render.js'));
         return { url: now.url, cells: then && (await old.compareSheets(now, then)) };
       }, [kind, then]);
@@ -1703,7 +1708,7 @@ const scenarios = {
     const want = await page.evaluate(async () => {
       const { store } = window.__rePhotoroom;
       store.setPlacement({ rotation: 20, flipH: true, insetPct: 10 });
-      store.setAdjust({ light: true });
+      store.setLook('fx.adjust.light', true);
       const item = store.firstSelected;
       item.cutoutBox = { ...item.cutoutBox, x: 0, w: item.cutoutBox.x + item.cutoutBox.w }; // as if cut off on the left
       const { placeSubject } = await import('./js/imageproc.js');

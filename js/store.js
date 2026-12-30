@@ -7,7 +7,6 @@ import {
   computeCutout,
   cutoutLikeOthers,
   isSupportedImage,
-  renderItem,
   canvasToBlob,
   mimeForFormat,
   extForMime,
@@ -15,6 +14,8 @@ import {
   moveCutout,
   releaseCanvas,
 } from './imageproc.js';
+import { resetLook, setBackground, setLook } from './look.js';
+import { renderItem } from './render-item.js';
 import { NEEDS_MODEL, withoutModel } from './matte.js';
 import { createZip, uniqueNames } from './zip.js';
 import { mergeProject, same, VERSION_FIELDS } from './merge.js';
@@ -1373,16 +1374,25 @@ export class BatchStore extends EventTarget {
     });
   }
 
-  setAdjust(patch, opts = {}) {
-    this.updateSelectedDocs((doc) => {
-      doc.adjust = { ...doc.adjust, ...patch };
+  /**
+   * Changes one setting of the look of the selected photos. path: 'fx.shadow.blur', 'opacity' or
+   * 'blend' for the photo, 'background.angle', or 'adjust.blur' for older settings of the whole picture.
+   */
+  setLook(path, value, opts = {}) {
+    const [part, ...keys] = path.split('.');
+    this.updateSelectedDocs((doc, item) => {
+      if (part === 'fx') setLook(item, keys, value);
+      else if (part === 'background') setBackground(doc, keys, value);
+      else if (keys.length) doc[part] = { ...doc[part], [keys[0]]: value };
+      else doc[part] = value;
     }, opts);
   }
 
-  setShadow(patch, opts = {}) {
-    this.updateSelectedDocs((doc) => {
-      doc.shadow = { ...doc.shadow, ...patch };
-    }, opts);
+  resetLook(part) {
+    this.updateSelectedDocs((doc, item) => {
+      if (part === 'whole') delete doc.adjust;
+      else resetLook(item, part, defaultDoc().fx[part]);
+    });
   }
 
   // -------------------------------------------------------------------- layers

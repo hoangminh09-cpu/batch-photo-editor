@@ -2,12 +2,13 @@
 import { deepClone, timeAgo, uid, rgbaToHex } from '../util.js';
 import { isTouch, native, setupPlatform, showInstallHint } from '../platform.js';
 import { db as batchDb } from '../db.js';
-import { blobToCanvas, preload, storeImage } from './render.js';
+import { blobToCanvas, drawBackground, preload, storeImage } from './render.js';
 import { newDoc, photoLayer, shapeLayer, textLayer } from './model.js';
 import { SIZES } from '../sizes.js';
 import { firstDownload } from '../matte.js';
 import { colorPass, copyCanvas, makeCanvas } from './fx.js';
-import { placeSubject, subjectBoxSize } from '../imageproc.js';
+import { matchGain } from '../draw.js';
+import { editorBackground, layOut, lookOf, wholeAdjusted } from '../look.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
 import { bindPanels, connectDialog, loadBrand, loadTemplates, makeScenes, renderPanel, setTab, syncPanel, ui } from './panels.js';
@@ -290,51 +291,37 @@ async function openFromBatch(projectId, itemId) {
   if (!item) throw new Error('That batch photo no longer exists');
   const src = await blobToCanvas(await batchDb.getBlob(item.sourceBlobId));
   const d = item.doc;
-  const bg = d.background || {};
-  const place = d.placement || {};
-  const original = bg.type === 'original';
-  const cut = !original && item.cutoutBlobId ? await blobToCanvas(await batchDb.getBlob(item.cutoutBlobId)) : null;
-  const custom = d.outputSize?.type === 'custom';
-  const box = cut && d.outputSize?.type === 'subjectBox' ? item.cutoutBox : null; // the canvas is just the product
-  const size = custom ? d.outputSize : box ? subjectBoxSize(item) : src;
-  const doc = newDoc(item.name, size.width, size.height, { type: 'transparent' });
-  // Batch measures blur and shadows in pixels of the exported photo, which can be larger than this design.
-  const full = item.sourceDims?.width || src.width;
-  const px = custom ? 1 : doc.w / (box ? (box.w * full) / cut.width : full);
+  const cut = item.cutoutBlobId && d.background?.type !== 'original' ? await blobToCanvas(await batchDb.getBlob(item.cutoutBlobId)) : null;
   const image = async (id) => {
     const blob = await batchDb.getBlob(id);
     return blob && E.importImage(new File([blob], 'Image', { type: blob.type }));
   };
-  if (bg.type === 'color' && (bg.color?.[3] ?? 1) > 0) doc.bg = { type: 'color', color: rgbaToHex(bg.color) };
-  else if (bg.type === 'gradient') doc.bg = { type: 'gradient', from: rgbaToHex(bg.from), to: rgbaToHex(bg.to), angle: 180 };
-  else if (bg.type === 'image') {
-    const img = await image(bg.blobId);
-    if (img) doc.bg = { type: 'image', blobId: img.id, zoom: 100, px: 50, py: 50, blur: 0 };
+  const at = layOut(item, item.sourceDims || src, cut);
+  // A picture in the photo's own size takes the size photos have here.
+  const z = Math.min(d.outputSize?.type === 'custom' ? 1 : src.width / (item.sourceDims || src).width, 4096 / Math.max(at.w, at.h));
+  const doc = newDoc(item.name, at.w * z, at.h * z, editorBackground(d.background));
+  if (doc.bg.type === 'image') {
+    const img = await image(doc.bg.blobId);
+    if (img) doc.bg.blobId = img.id;
+    else doc.bg = { type: 'transparent' };
   }
-  // Without a cut-out, Batch shows the whole photo inside the padding, never turned and without a shadow.
-  const l = photoLayer(doc, await E.storePhoto(src), src.width, src.height, item.name, 1 - (place.insetPct ?? 4) / 50);
-  if (original) {
-    const s = Math.max(doc.w / src.width, doc.h / src.height);
-    Object.assign(l, { w: src.width * s, h: src.height * s });
-  }
-  doc.layers.push(l);
+  const { x, y, w, h, rot, flipH } = at.layer;
+  const l = Object.assign(photoLayer(doc, await E.storePhoto(src), src.width, src.height, item.name), {
+    x: x * z, y: y * z, w: w * z, h: h * z, rot, flipH, opacity: d.opacity ?? 100, blend: d.blend || 'normal',
+  });
   if (cut) {
-    const turn = { rot: place.rotation || 0, flipH: !!place.flipH };
-    const framed = !box && place.type === 'original'; // the whole photo is placed and turned, not the product
-    let at = placeSubject(framed ? null : item.cutoutBox, cut.width, cut.height, doc.w, doc.h, framed ? { mode: place.mode, insetPct: 0 } : place);
-    if (box) {
-      const s = doc.w / box.w;
-      at = { s, x: -box.x * s, y: -box.y * s };
-    }
     l.maskId = await storeImage(copyCanvas(cut, src.width, src.height));
+    l.crop = { x: at.box.x / cut.width, y: at.box.y / cut.height, w: at.box.w / cut.width, h: at.box.h / cut.height };
+  }
+  const { match, ...fx } = lookOf(item, at.layer);
+  if (!cut) fx.shadow.type = 'none'; // as in Batch
+  l.fx = fx;
+  doc.layers.push(l);
+  if (match && d.background?.type !== 'original') {
     await preload(doc);
-    Object.assign(l, { w: cut.width * at.s, h: cut.height * at.s });
-    Object.assign(l, { x: at.x + l.w / 2, y: at.y + l.h / 2 });
-    if (framed) Object.assign(l, turn);
-    E.trimToSubject(l);
-    // Otherwise Batch turns the product about its own centre.
-    if (!framed) Object.assign(l, turn, { x: turn.flipH ? doc.w - l.x : l.x });
-    if (d.shadow?.type && d.shadow.type !== 'none') Object.assign(l.fx.shadow, sameShadow(d.shadow, l, px));
+    const c = makeCanvas(64, 64);
+    drawBackground(c.getContext('2d'), doc, 64 / Math.max(doc.w, doc.h));
+    fx.gain = matchGain(c);
   }
   for (const o of d.layers || []) {
     const at = { x: o.x * doc.w, y: o.y * doc.h, rot: o.rot || 0, opacity: (o.opacity ?? 1) * 100 };
@@ -352,28 +339,21 @@ async function openFromBatch(projectId, itemId) {
       if (img) doc.layers.push({ ...photoLayer(doc, img.id, img.canvas.width, img.canvas.height, 'Image'), ...at, w: o.w * doc.w, h: (o.w * doc.w) / (o.aspect || 1), sticker: true });
     }
   }
-  // In Batch these change the whole picture, here one layer each.
-  const { blur = 0, light, ...adjust } = d.adjust || {};
-  if (light) l.fx.adjust.light = true;
-  for (const o of doc.layers) {
-    Object.assign(o.fx.adjust, adjust);
-    if (blur) o.fx.blur.amount = Math.min(100, Math.round((blur * px * 100) / (Math.min(o.w, o.h) * 0.08))); // see layerBitmap()
+  if (wholeAdjusted(d)) {
+    // Older batches can change the whole picture. Here that is one layer each.
+    const { blur = 0, light: _, ...adjust } = d.adjust;
+    const add = (a = {}) => ({ ...a, ...Object.fromEntries(Object.entries(adjust).map(([k, v]) => [k, Math.max(-100, Math.min(100, (a[k] || 0) + v))])) });
+    for (const o of doc.layers) {
+      o.fx.adjust = add(o.fx.adjust);
+      if (blur) o.fx.blur.amount = Math.min(100, Math.round((blur * z * 100) / (Math.min(o.w, o.h) * 0.08))); // see paintLayer()
+    }
+    if (doc.bg.type === 'image') {
+      doc.bg.adjust = add(doc.bg.adjust);
+      if (blur) doc.bg.blur = Math.min(100, Math.round((blur * z * 200) / (Math.min(doc.w, doc.h) * 0.12))); // see paintBackdrop()
+    }
+    for (const k of ['color', 'from', 'to']) if (doc.bg[k]) doc.bg[k] = adjustColor(doc.bg[k], adjust);
   }
-  if (doc.bg.type === 'image') Object.assign(doc.bg, { adjust, blur: Math.min(100, Math.round((blur * px * 200) / (Math.min(doc.w, doc.h) * 0.12))) }); // see drawBackground()
-  for (const k of ['color', 'from', 'to']) if (doc.bg[k]) doc.bg[k] = adjustColor(doc.bg[k], adjust);
   await showEditor(doc, { isNew: true });
-}
-
-/** A Batch shadow as a 2D shadow, which is measured against the layer's longer side and turns with it. See layerShadow(). */
-function sameShadow({ type, intensity = 35, blur = 18, dx = 0, dy = 12 }, l, px) {
-  const k = ((type === 'floating' ? 1.8 : type === 'hard' ? 0.5 : 1) * px * 100) / Math.max(l.w, l.h);
-  const a = (-l.rot * Math.PI) / 180;
-  const round = (v) => Math.round(v * 10) / 10;
-  return {
-    type: 'drop', exact: true, intensity, blur: round((blur * k) / 2 / 0.1),
-    dx: round(((dx * Math.cos(a) - dy * Math.sin(a)) * k) / 0.5),
-    dy: round(((dx * Math.sin(a) + dy * Math.cos(a)) * k) / 0.5),
-  };
 }
 
 function adjustColor(hex, adjust) {

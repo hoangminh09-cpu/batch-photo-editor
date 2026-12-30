@@ -58,6 +58,11 @@ const importDemo = async (page) => {
     return items.length === 12 && items.every((i) => i.status === 'ready');
   });
 };
+const slide = (page, path, v) => page.locator(`[data-p="${path}"]`).evaluate((el, value) => {
+  el.value = value;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}, v);
 const phone = { ...devices['Pixel 7'], defaultBrowserType: undefined };
 delete phone.defaultBrowserType;
 
@@ -502,7 +507,7 @@ const scenarios = {
     const before = await items();
     const look = () => page.evaluate(async () => {
       const { store } = window.__rePhotoroom;
-      const { renderItem } = await import('./js/imageproc.js');
+      const { renderItem } = await import('./js/render-item.js');
       const c = await renderItem(store.allItemsInOrder()[0], store.getBlob, { maxDim: 300 });
       return [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data];
     });
@@ -750,7 +755,7 @@ const scenarios = {
       const { subjectBoxSize } = await import('./js/imageproc.js');
       store.setPlacement?.({ type: 'original' });
       store.setOutputSize({ type: 'original' });
-      store.setShadow({ type: 'none' });
+      store.setLook('fx.shadow.type', 'none');
       store.applyBackground({ type: 'color', color: [0, 0, 0, 0], presetId: 'transparent' });
       const jpg = await run('jpg');
       const png = await run('png');
@@ -769,7 +774,8 @@ const scenarios = {
   async center() {
     const page = await open(phone);
     const r = await page.evaluate(async () => {
-      const { renderItem, cutoutFromMask, defaultDoc, croppedSideNames } = await import('./js/imageproc.js');
+      const { cutoutFromMask, defaultDoc, croppedSideNames } = await import('./js/imageproc.js');
+      const { renderItem } = await import('./js/render-item.js');
       const toBlob = (c) => new Promise((ok) => c.toBlob(ok));
       const draw = (w, h, rects) => {
         const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
@@ -864,7 +870,8 @@ const scenarios = {
     const page = await open(phone);
     const r = await page.evaluate(async () => {
       const { measureLight, applyLight } = await import('./js/light.js');
-      const { renderItem, defaultDoc } = await import('./js/imageproc.js');
+      const { defaultDoc } = await import('./js/imageproc.js');
+      const { renderItem } = await import('./js/render-item.js');
       const canvas = (w, h, rects) => {
         const c = Object.assign(document.createElement('canvas'), { width: w, height: h });
         const x = c.getContext('2d');
@@ -892,7 +899,7 @@ const scenarios = {
         const doc = { ...defaultDoc(), background, outputSize: { type: 'original' } };
         doc.placement.type = 'original';
         doc.placement.insetPct = 0;
-        doc.adjust.light = light;
+        doc.fx.adjust = { light };
         const item = { sourceBlobId: 'photo', cutoutBlobId: cutout ? 'cut' : null, cutoutBox: { x: 200, y: 300, w: 500, h: 600 }, sourceDims: { width: 900, height: 1200 }, doc };
         const c = await renderItem(item, (id) => (id === 'photo' ? photo : cut), { maxDim });
         return [[60, 60], [250, 800], [400, 500]].map(([x, y]) => c.getContext('2d').getImageData((x * c.width) / 900, (y * c.height) / 1200, 1, 1).data[0]);
@@ -927,11 +934,11 @@ const scenarios = {
     await page.locator('.tile').first().tap();
     await page.tap('[data-tabbar="edit"]');
     await page.tap('[data-tab="adjust"]');
-    const lights = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => !!i.doc.adjust.light));
-    const box = page.locator('[data-insp="light"]');
-    await page.locator('.switch-row').tap();
+    const lights = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => !!i.doc.fx.adjust?.light));
+    const box = page.locator('[data-p="L.fx.adjust.light"]');
+    await page.locator('.switch-row:has([data-p="L.fx.adjust.light"])').tap();
     check((await box.isChecked()) && (await lights())[0], 'the switch should turn on');
-    check((await page.inputValue('#adjBrightness')) === '0', 'the sliders should not move');
+    check((await page.inputValue('[data-p="L.fx.adjust.brightness"]')) === '0', 'the sliders should not move');
     await page.waitForTimeout(400);
     await page.shot('15-lighting');
     await page.noOverflow('adjust tab');
@@ -941,6 +948,119 @@ const scenarios = {
     await page.tap('#btnUndo');
     await page.tap('#btnUndo');
     check(!(await lights()).some(Boolean), 'undo should turn it off again');
+    return page;
+  },
+
+  /** The photo editor's effects in Batch, and what happens to the settings of older batches. */
+  async effects() {
+    const page = await open(phone);
+    await importDemo(page);
+    // As saved in December 2026: a shadow in pixels, and colours for the whole picture.
+    await page.evaluate(() => {
+      const { store } = window.__rePhotoroom;
+      for (const { doc } of store.allItemsInOrder()) {
+        delete doc.fx;
+        Object.assign(doc, { shadow: { type: 'floating', intensity: 50, blur: 24, dx: 6, dy: 20 }, adjust: { brightness: 0, contrast: 0, saturation: 0, blur: 0 }, background: { type: 'color', color: [220, 220, 225, 1] } });
+      }
+      store.allItemsInOrder()[1].doc.adjust.brightness = -20;
+      store.touch();
+    });
+    const docs = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => JSON.parse(JSON.stringify(i.doc))));
+    /** How much of the first photo's picture changes visibly, in percent. */
+    const change = async (action) => {
+      const draw = () => page.evaluate(async () => {
+        const { store } = window.__rePhotoroom;
+        const { renderItem } = await import('./js/render-item.js');
+        const c = await renderItem(store.allItemsInOrder()[0], store.getBlob, { maxDim: 300 });
+        return [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data];
+      });
+      const a = await draw();
+      await action();
+      const b = await draw();
+      let n = 0;
+      for (let i = 0; i < a.length; i += 4) if ([0, 1, 2].some((k) => Math.abs(a[i + k] - b[i + k]) > 8)) n++;
+      return (400 * n) / a.length;
+    };
+    const effective = async (name, action, least = 0.5) => {
+      const by = await change(action);
+      check(by > least, `${name} changed only ${by.toFixed(2)}% of the picture`);
+    };
+
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; for (const i of store.allItemsInOrder().slice(0, 2)) store.selectItem(i.id, { toggle: true }); });
+    await page.tap('[data-tabbar="edit"]');
+    await page.tap('.insp-tab[data-tab="shadow"]');
+    check((await page.innerText('.insp-body .seg .active')) === '2D' && (await docs())[0].shadow.type === 'floating', 'an older shadow should show as a 2D one, still unchanged');
+    const same = await change(() => slide(page, 'L.fx.shadow.intensity', 50));
+    let d = await docs();
+    check(same < 1 && !d[0].shadow && d[0].fx.shadow.type === 'drop' && d[1].fx.shadow.type === 'drop' && d[2].shadow, `converting a shadow changed ${same.toFixed(2)}% of the picture: ${JSON.stringify(d[0])}`);
+    await effective('Soft', () => page.tap('[data-set="L.fx.shadow.type"]:has-text("Soft")'));
+    d = await docs();
+    check(d[1].fx.shadow.type === 'soft' && d[1].fx.shadow.hardness === 15, `both photos should get the soft shadow: ${JSON.stringify(d[1].fx)}`);
+    await page.waitForTimeout(400);
+    await page.shot('18-shadow');
+    await page.noOverflow('shadow tab');
+    await page.evaluate(() => window.__rePhotoroom.store.undo());
+    d = await docs();
+    check(d[1].fx.shadow.type === 'drop' && d[1].fx.shadow.hardness === 20, 'one undo should take back the choice and what came with it');
+    await page.tap('[data-resetlook="shadow"]');
+    check((await docs())[0].fx.shadow.blur === 6.5, 'Reset should bring back the shadow of new photos');
+
+    await page.tap('.insp-tab[data-tab="adjust"]');
+    check(!(await page.isVisible('[data-group="Whole picture"]')), 'the first photo has no settings for the whole picture');
+    await effective('Warmth', () => slide(page, 'L.fx.adjust.warmth', 80), 5);
+    check((await docs())[1].adjust.brightness === -20, 'settings for the whole picture should stay');
+    const group = async (name) => page.tap(`[data-group="${name}"] summary`);
+    await group('Filter');
+    await effective('Mono', () => page.tap('[data-set="L.fx.filter.name"]:has-text("Mono")'), 5);
+    await group('Outline');
+    await effective('Outline', () => page.locator('.check:has([data-p="L.fx.outline.on"])').tap());
+    await group('Reflection');
+    await page.evaluate(() => window.__rePhotoroom.store.setPlacement({ insetPct: 20 }));
+    await effective('Reflection', () => page.locator('.check:has([data-p="L.fx.reflection.on"])').tap());
+    await group('Blend and pattern');
+    await effective('Opacity', () => slide(page, 'L.opacity', 50), 5);
+    await page.evaluate(() => window.__rePhotoroom.store.undo());
+    await effective('Match background', () => page.evaluate(() => {
+      const { store } = window.__rePhotoroom;
+      store.applyBackground({ type: 'color', color: [200, 60, 40, 1] });
+      store.setLook('fx.match', true);
+    }), 5);
+    await page.waitForTimeout(400);
+    await page.shot('19-effects');
+    await page.noOverflow('adjust tab');
+
+    // Older settings of the whole picture can be removed.
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.selectItem(store.allItemsInOrder()[1].id); });
+    await page.tap('[data-resetlook="whole"]');
+    check(!(await docs())[1].adjust && (await docs())[1].fx.filter.name === 'mono' && !(await page.isVisible('[data-group="Whole picture"]')), 'the settings for the whole picture should be gone, the rest kept');
+
+    // Gradients and pictures.
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.selectItem(store.allItemsInOrder()[0].id); });
+    await page.tap('.insp-tab[data-tab="background"]');
+    await page.tap('[data-preset="pastelBlue"]');
+    await effective('Angle', () => slide(page, 'D.bg.angle', 90), 5);
+    await effective('From', () => slide(page, 'D.bg.from', '#ff0000'), 5);
+    check((await docs())[0].background.from.join() === '255,0,0', 'colours should be stored as before');
+    await page.tap('.insp-tab[data-tab="ai"]');
+    await page.tap('[data-prompt="wooden table"]');
+    await page.waitForSelector('[data-scene="3"]');
+    await effective('AI background', () => page.tap('[data-scene="1"]'), 5);
+    await page.waitForSelector('[data-recent="0"]');
+    await page.tap('.insp-tab[data-tab="background"]');
+    await effective('Background blur', () => slide(page, 'D.bg.blur', 70));
+    await effective('Background zoom', () => slide(page, 'D.bg.zoom', 220), 5);
+    await page.waitForTimeout(400);
+    await page.shot('20-background');
+    await page.noOverflow('background tab');
+
+    // Apply to all copies everything, over older settings too.
+    await page.evaluate(() => window.__rePhotoroom.goBack());
+    await page.tap('[data-tabbar="apply-all"]');
+    d = await docs();
+    check(d.every((x) => JSON.stringify(x) === JSON.stringify(d[0])) && d[5].fx.outline.on && !d[5].shadow, `Apply to all should copy every effect: ${JSON.stringify(d[5])}`);
+    await page.evaluate(() => { document.querySelector('.grid-scroll').scrollTop = 0; });
+    await page.waitForTimeout(1200);
+    await page.shot('21-all');
     return page;
   },
 
@@ -968,11 +1088,11 @@ const scenarios = {
       x.drawImage(b, 0, 0);
       return { doc, old: old.background, chosen: chosen.background, black: black.background, size: [b.width, b.height], corner: [...x.getImageData(3, 3, 1, 1).data] };
     }, PHOTOS);
-    const { background, placement, outputSize, shadow } = r.doc;
+    const { background, placement, outputSize, fx: { shadow } } = r.doc;
     check(background.presetId === 'white' && r.old.presetId === 'white', `new photos should be on white: ${JSON.stringify(r)}`);
     check(r.chosen.presetId === 'transparent' && r.black.color.join() === '0,0,0,1', 'a chosen default background should be kept');
     check(placement.type === 'center' && placement.insetPct === 4 && outputSize.type === 'custom', `layout: ${JSON.stringify(r.doc)}`);
-    check([shadow.type, shadow.intensity, shadow.blur, shadow.dx, shadow.dy].join() === 'soft,35,18,0,12', `shadow: ${JSON.stringify(shadow)}`);
+    check([shadow.type, shadow.intensity, shadow.blur, shadow.dx, shadow.dy].join() === 'drop,35,6.5,0,1.7', `shadow: ${JSON.stringify(shadow)}`);
     check(r.size.join() === '1512,1512' && r.corner.join() === '255,255,255,255', `export: ${r.size} ${r.corner}`);
     return page;
   },
@@ -1054,16 +1174,22 @@ const scenarios = {
     await top('editing');
     await page.tap('[data-preset="pastelBlue"]');
     await page.tap('[data-tab="adjust"]');
-    const pixel = () => page.evaluate(() => document.querySelector('.stage-canvas canvas').getContext('2d').getImageData(3, 3, 1, 1).data[0]);
-    await page.waitForTimeout(500);
-    const before = await pixel();
-    await page.locator('#adjBrightness').evaluate((el) => {
-      el.value = -60;
-      el.dispatchEvent(new Event('input', { bubbles: true }));
-      el.dispatchEvent(new Event('change', { bubbles: true }));
+    /** Corner and middle: the background and the product. */
+    const pixels = () => page.evaluate(() => {
+      const c = document.querySelector('.stage-canvas canvas');
+      return [3, c.width / 2].map((v) => c.getContext('2d').getImageData(v, v, 1, 1).data.slice(0, 3).reduce((a, b) => a + b));
     });
+    await page.waitForTimeout(500);
+    const before = await pixels();
+    await slide(page, 'L.fx.adjust.brightness', -60);
     await page.waitForTimeout(700);
-    check((await pixel()) < before * 0.6, `brightness has no effect in WebKit (${before} -> ${await pixel()})`);
+    const dark = await pixels();
+    check(dark[0] === before[0] && dark[1] < before[1] * 0.6, `brightness should change the product only (${before} -> ${dark})`);
+    // Settings of older batches, for the whole picture.
+    await page.evaluate(() => window.__rePhotoroom.store.setLook('adjust.brightness', -60));
+    await page.waitForTimeout(700);
+    check((await pixels())[0] < before[0] * 0.6, `older brightness has no effect in WebKit (${before} -> ${await pixels()})`);
+    await page.evaluate(() => window.__rePhotoroom.store.resetLook('whole'));
     await page.shot('12-iphone-adjust');
     await page.tap('[data-insp="close-inspector"]');
     await page.waitForSelector('.inspector', { state: 'hidden' });
