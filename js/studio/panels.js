@@ -5,9 +5,10 @@ import { backdropsPanel, makeBackdrops, recentBackdrop, rememberBackdrop } from 
 import { backgroundControls, bindControls, cap, lookGroups, makeControls } from '../look-controls.js';
 import { handoff } from '../handoff.js';
 import { isTouch, saveFiles } from '../platform.js';
-import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, fitText, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
+import { AI_TOOLS, COLORS, GRADIENTS, PALETTES, TEMPLATES, TEXT_STYLES, applyTemplate, defaultFx, mainSubject, photoLayer, scaleLayer, shapeLayer, textLayer, toTemplate } from './model.js';
 import { sizeList } from '../sizes.js';
-import { FONTS, SHAPES, blobToCanvas, canvasBlob, dropCaches, drawDoc, layerBitmap, loadImage, photoCanvas, renderDoc, storeImage } from './render.js';
+import { FONTS, SHAPES, fitText } from '../layers.js';
+import { blobToCanvas, canvasBlob, dropCaches, drawDoc, imageBlob, layerBitmap, loadImage, photoCanvas, renderDoc, storeFile, storeImage } from './render.js';
 import { copyCanvas, extractPalette } from './fx.js';
 import { DEFAULTS, checkUrl, editImage, generateImages, getService, setService } from './ai-service.js';
 import { MOTIONS, drawFrame, recordVideo, videoType } from './video.js';
@@ -447,6 +448,9 @@ const styleMenu = (button) => openMenu(button, [
   menuItem('copystyle', 'Copy style', 'copy'), ...(styleClip ? [menuItem('pastestyle', 'Paste style', 'paste')] : []), menuItem('tobrand', 'Save to brand library', 'store'),
 ]);
 
+/** Templates and the brand library outlive a batch, so its images are copied for them. */
+const ownImage = async (id) => (id.startsWith('blob_') ? storeFile(await imageBlob(id), await loadImage(id)) : id);
+
 const ACTIONS = {
   removebg: (l) => E.removeBackground(l),
   onwhite: (l) => E.cutOutOnWhite(l),
@@ -511,11 +515,12 @@ const ACTIONS = {
     renderPanel();
   },
   scenes: () => makeScenes($('scenePrompt').value.trim()),
-  savebg: () => saveToBrand('backgrounds', { name: ui.prompt || 'Background', blobId: ed.doc.bg.blobId }),
+  savebg: async () => saveToBrand('backgrounds', { name: ui.prompt || 'Background', blobId: await ownImage(ed.doc.bg.blobId) }),
   async savetemplate() {
     const name = await askText('Save as template', 'Template name', ed.doc.name);
     if (!name) return;
     const tpl = toTemplate(ed.doc, name);
+    for (const [o, k] of [[tpl.bg, 'blobId'], ...tpl.layers.flatMap((l) => [[l, 'srcId'], [l, 'maskId']])]) if (o[k]) o[k] = await ownImage(o[k]);
     await sdb.put('templates', tpl);
     ownTemplates.unshift(tpl);
     renderPanel();

@@ -1,7 +1,7 @@
 /** Documents, layers, templates and styles. Data only: no DOM. */
 import { deepClone, uid } from '../util.js';
+import { fitText, packLayer } from '../layers.js';
 import { defaultFx } from '../look.js';
-import { layoutText } from './render.js';
 
 /* --------------------------------------------------------------- layers */
 export { defaultFx };
@@ -24,13 +24,7 @@ export function textLayer(doc, props = {}) {
   return fitText(l);
 }
 
-/** Text boxes follow their content; call after any change to the text. */
-export function fitText(l) {
-  const t = layoutText(l);
-  l.w = t.w;
-  l.h = t.h;
-  return l;
-}
+
 
 export function shapeLayer(doc, shape = 'rect', props = {}) {
   const u = unit(doc);
@@ -151,17 +145,13 @@ export function applyTemplate(doc, tpl) {
 /** Turns the current design into a reusable template. The main subject becomes the replaceable slot. */
 export function toTemplate(doc, name) {
   const subject = mainSubject(doc);
-  const u = unit(doc);
   const at = doc.layers.indexOf(subject);
   return {
     id: uid('tpl'), name, cat: 'Mine', bg: deepClone(doc.bg),
     subject: subject && { x: subject.x / doc.w, y: subject.y / doc.h, s: Math.max(subject.w / doc.w, subject.h / doc.h), shadow: subject.fx.shadow, reflection: subject.fx.reflection.on },
     layers: doc.layers.filter((l) => l !== subject).map((l) => {
-      const c = { ...deepClone(l), x: l.x / doc.w, y: l.y / doc.h, front: doc.layers.indexOf(l) > at, saved: true };
+      const c = { ...packLayer(l, doc.w, doc.h), front: doc.layers.indexOf(l) > at, saved: true };
       delete c.id;
-      if (l.type === 'text') Object.assign(c, { size: l.size / u, wrapW: l.wrapW / u });
-      else if (l.type === 'photo') Object.assign(c, { w: l.w / u, h: l.h / l.w });
-      else Object.assign(c, { w: l.w / doc.w, h: l.h / doc.h, strokeW: l.strokeW / u });
       return c;
     }),
   };

@@ -3,10 +3,11 @@
  * the Android / iOS apps. `window.NativeBridge` only exists in the apps: it is
  * bundled from native/bridge.js by scripts/build-web.mjs.
  */
+import { host } from './host.js';
 import { rubberLists } from './rubber.js';
 import { downloadBlob } from './util.js';
 
-export const native = window.NativeBridge || null;
+export const native = (host ? window.parent : window).NativeBridge || null;
 export const isNative = !!native;
 export const isTouch = window.matchMedia('(pointer: coarse)').matches;
 export const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);

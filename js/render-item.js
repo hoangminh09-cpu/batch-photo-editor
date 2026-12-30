@@ -1,9 +1,11 @@
 /** Draws a batch photo with its look. */
 import { dropShadow, fillBackground, layerShadow, matchGain, needsShadow, paintBackdrop, paintLayer, placeLayer } from './draw.js';
 import { MAX_EXPORT_SIDE, acquireImage, applyAdjustInPlace, releaseCanvas } from './imageproc.js';
+import { FONTS, drawShape, drawText } from './layers.js';
 import { applyLight, measureLight } from './light.js';
-import { OLD_SHADOW, editorBackground, layOut, lookOf, wholeAdjusted } from './look.js';
-import { makeCanvas } from './studio/fx.js';
+import { OLD_SHADOW, addedLayers, editorBackground, isWhole, layOut, lookOf, wholeAdjusted } from './look.js';
+import { copyCanvas, makeCanvas } from './studio/fx.js';
+import { sdb } from './studio/db.js';
 import { clamp } from './util.js';
 
 let filterWorks = null;
@@ -171,7 +173,7 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
   if (!srcBlob) throw new Error('Source image blob missing');
   const photo = await load(srcBlob, side);
   const original = doc.background?.type === 'original';
-  const cutBlob = !original && item.cutoutBlobId && getBlob(item.cutoutBlobId);
+  const cutBlob = !isWhole(doc) && item.cutoutBlobId && getBlob(item.cutoutBlobId);
   // A "Product only" picture magnifies the cut-out, so it needs every pixel.
   const cut = cutBlob ? await load(cutBlob, doc.outputSize?.type === 'subjectBox' ? 0 : side).catch(() => null) : null;
   const { w: outW, h: outH, layer, box } = layOut(item, photo, cut);
@@ -187,24 +189,39 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
 
   if (!original) await drawBackground(ctx, editorBackground(doc.background), cw, ch, (id) => getBlob(id) && load(getBlob(id), side));
 
-  const l = { ...layer, fx: lookOf(item, layer), opacity: doc.opacity ?? 100, blend: doc.blend || 'normal' };
-  if (!cut) l.fx.shadow.type = 'none'; // a whole photo is a scene of its own
-  if (l.fx.match && !original) l.fx.gain = matchGain(canvas);
-  drawPhoto(ctx, l, { photo, cut, box, gain: l.fx.adjust.light ? lightFor(cut ? cutBlob : srcBlob, cut || photo) : 1 }, devScale, {
-    outW, outH, full: !maxDim, quality: !maxDim ? 900 : maxDim <= 480 ? 200 : 420, oldShadow: cut && !doc.fx?.shadow ? doc.shadow : null,
-  });
-
-  // Overlay layers
-  ctx.save();
-  ctx.scale(devScale, devScale);
+  const quality = !maxDim ? 900 : maxDim <= 480 ? 200 : 420;
+  const own = { srcId: item.sourceBlobId, maskId: item.cutoutBlobId, photo };
+  if (doc.layers?.some((o) => o.own === 'cut') && item.cutoutBlobId) own.cut = cut || (await load(getBlob(item.cutoutBlobId), side).catch(() => null));
+  const added = addedLayers(item, outW, outH, own).filter((o) => !o.hidden);
   const bitmaps = new Map();
-  for (const o of doc.layers || []) {
-    if (o.type !== 'image' || !o.blobId || bitmaps.has(o.blobId) || !getBlob(o.blobId)) continue;
-    const image = await load(getBlob(o.blobId), side).catch(() => null);
-    if (image) bitmaps.set(o.blobId, image);
+  for (const id of added.flatMap((o) => [o.blobId, o.srcId, o.maskId])) {
+    if (!id || bitmaps.has(id) || !getBlob(id)) continue;
+    const image = await load(getBlob(id), side).catch(() => null);
+    if (image) bitmaps.set(id, image);
   }
-  for (const o of doc.layers || []) drawOverlayLayer(ctx, o, outW, outH, getBlob, bitmaps);
-  ctx.restore();
+  await loadFonts(added);
+  const drawAdded = (layers) => {
+    for (const o of layers) {
+      if (o.design) drawDesignLayer(ctx, o, devScale, bitmaps, { quality, docW: outW, docH: outH });
+      else {
+        ctx.save();
+        ctx.scale(devScale, devScale);
+        drawOverlayLayer(ctx, o, outW, outH, getBlob, bitmaps);
+        ctx.restore();
+      }
+    }
+  };
+
+  const l = { ...layer, flipV: !!doc.photo?.flipV, fx: lookOf(item, layer), opacity: doc.opacity ?? 100, blend: doc.blend || 'normal' };
+  if (!cut && !doc.photo?.shadow) l.fx.shadow.type = 'none'; // a whole photo is a scene of its own
+  if (l.fx.match && !original) l.fx.gain = matchGain(canvas);
+  drawAdded(added.filter((o) => o.below));
+  if (!doc.photo?.hidden) {
+    drawPhoto(ctx, l, { photo, cut, box, crop: !!doc.photo?.crop, gain: l.fx.adjust.light ? lightFor(cut ? cutBlob : srcBlob, cut || photo) : 1 }, devScale, {
+      outW, outH, full: !maxDim, quality, oldShadow: cut && !doc.fx?.shadow ? doc.shadow : null,
+    });
+  }
+  drawAdded(added.filter((o) => !o.below));
 
   return wholeAdjusted(doc) ? adjustWhole(canvas, doc.adjust, devScale) : canvas;
 }
@@ -226,15 +243,66 @@ async function drawBackground(ctx, bg, W, H, load) {
   releaseCanvas(c);
 }
 
-/** pic: { photo, cut, box, gain }; box is the part of the cut-out or photo that the layer covers. */
-function drawPhoto(ctx, l, { photo, cut, box, gain }, scale, { outW, outH, full, quality, oldShadow }) {
+const fonts = new Map(); // name -> being loaded
+/** Loads fonts that were added in the photo editor. A font that is gone since then is replaced by the usual one. */
+async function loadFonts(layers) {
+  const names = new Set(layers.filter((o) => o.design && o.type === 'text' && !FONTS[o.font]).map((o) => o.font));
+  await Promise.all([...names].map((name) => {
+    if (!fonts.has(name)) {
+      fonts.set(name, (async () => {
+        const font = (await sdb.get('brand', 'main'))?.fonts.find((f) => f.name === name);
+        if (font) document.fonts.add(await new FontFace(name, await (await sdb.getBlob(font.blobId)).arrayBuffer()).load());
+      })().catch(() => fonts.delete(name)));
+    }
+    return fonts.get(name);
+  }));
+}
+
+/** Draws a layer that was made in the photo editor, as drawLayer() does there. */
+function drawDesignLayer(ctx, l, scale, bitmaps, { quality, docW, docH }) {
+  let picture = null;
+  if (l.type === 'photo') {
+    const src = bitmaps.get(l.srcId);
+    if (!src) return;
+    const mask = l.maskId && bitmaps.get(l.maskId);
+    picture = src.src;
+    if (mask || l.fx.adjust?.light) {
+      picture = copyCanvas(src.src, src.src.naturalWidth || src.src.width, src.src.naturalHeight || src.src.height); // can be smaller than the photo
+      if (mask) {
+        const x = picture.getContext('2d');
+        x.globalCompositeOperation = 'destination-in';
+        x.drawImage(mask.src, 0, 0, picture.width, picture.height);
+      }
+    }
+  }
+  const light = picture && l.fx.adjust?.light ? measureLight(picture, picture.width, picture.height) : 1;
+  const bmp = paintLayer(l, scale, (x, w, h) => {
+    if (picture) {
+      const c = l.crop || { x: 0, y: 0, w: 1, h: 1 };
+      const [W, H] = [picture.naturalWidth || picture.width, picture.naturalHeight || picture.height];
+      x.drawImage(picture, c.x * W, c.y * H, c.w * W, c.h * H, -w / 2, -h / 2, w, h);
+      return;
+    }
+    x.scale(scale, scale);
+    if (l.type === 'text') drawText(x, l);
+    else drawShape(x, l);
+  }, light);
+  const shadow = needsShadow(l) ? layerShadow(l, bmp, scale, quality) : null;
+  placeLayer(ctx, l, scale, bmp, { shadow, docW, docH });
+  releaseCanvas(bmp.canvas);
+  if (shadow) releaseCanvas(shadow.canvas);
+  if (picture instanceof HTMLCanvasElement && picture !== bitmaps.get(l.srcId).src) releaseCanvas(picture);
+}
+
+/** pic: { photo, cut, box, crop, gain }; box is the part of the cut-out or photo that the layer covers. crop: nothing outside it shows. */
+function drawPhoto(ctx, l, { photo, cut, box, crop, gain }, scale, { outW, outH, full, quality, oldShadow }) {
   let image = cut || photo;
   const kx = l.w / box.w;
   const ky = l.h / box.h;
   let own = null; // a canvas of our own, which can be changed
   // Exports that need more pixels than the cut-out has take them from the photo.
   if (full && cut) own = fullSizeCutout(photo, cut, cut.width * kx * scale);
-  const plain = isPlain(l);
+  const plain = isPlain(l) && !crop && !l.flipV;
   if (plain && gain > 1) {
     if (!own) {
       const s = cut ? 1 : Math.min(1, kx * scale);
@@ -248,7 +316,14 @@ function drawPhoto(ctx, l, { photo, cut, box, gain }, scale, { outW, outH, full,
   const { width, height } = image;
   image = own || image.src;
   /** Draws all of it around the middle of the layer: soft edges can reach a little outside the box. */
-  const paint = (x, s) => x.drawImage(image, -(box.x + box.w / 2) * kx * s, -(box.y + box.h / 2) * ky * s, width * kx * s, height * ky * s);
+  const paint = (x, s) => {
+    if (crop) {
+      x.beginPath();
+      x.rect((-l.w / 2) * s, (-l.h / 2) * s, l.w * s, l.h * s);
+      x.clip();
+    }
+    x.drawImage(image, -(box.x + box.w / 2) * kx * s, -(box.y + box.h / 2) * ky * s, width * kx * s, height * ky * s);
+  };
 
   if (plain) {
     ctx.save();

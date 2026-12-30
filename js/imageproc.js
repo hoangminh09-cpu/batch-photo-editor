@@ -762,7 +762,7 @@ export function canvasToBlob(canvas, mime = 'image/png', quality = 0.92) {
 
 export function docHasTransparency(doc) {
   const bg = doc.background || {};
-  if (bg.type === 'original') return false;
+  if (bg.type === 'original') return !!(doc.photo?.s || doc.photo?.hidden); // moved by hand, it may not cover the picture
   if (bg.type === 'color') return (bg.color?.[3] ?? 1) < 1;
   if (bg.type === 'gradient' || bg.type === 'image') return false;
   return true;

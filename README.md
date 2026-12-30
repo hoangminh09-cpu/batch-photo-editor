@@ -20,13 +20,14 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), and drag & drop of files or folders. Up to 250 images per project. |
 | **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. For close-ups where the model finds no subject, the background colours are learned from neighbouring photos in the section and removed where they reach the photo's edge; otherwise the whole photo is kept. **Redo cut-out** (select photos, then *More*) runs the model again on existing photos. |
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
+| **Photo editor** | **Edit in photo editor** in a photo's menu, or *Photo editor* above the panel, opens the photo in the full editor on top of the batch: drag, crop, retouch, templates, text behind the product. Changes save into the batch by themselves, at the photo's full size. The arrows go to the next photo; *Back to batch* returns with the photo selected, ready for *Apply to all*. The whole visit to a photo is one undo step. *Copy to your designs* makes a separate design instead. |
 | **Enhance** | In a photo's menu, or select photos, then *More*. One photo opens the same tool as in the photo editor, with its before / after view. Several run in the background, one after the other, while you go on editing: a bar shows the progress, pauses for cut-outs and exports, and offers to continue if the page was closed. Photos of 2048 px or more are left out unless you include them. *Quick look* compares with the original, and *Remove enhancement* goes back to it. |
 | **Backgrounds** | 12 essential swatches (transparent, whites, neutrals, black), 8 studio gradients, custom colour picker, custom uploaded background image, or keep the original photo. Gradients have an angle and own colours; images can be zoomed, moved, blurred and recoloured. New photos start on white; use any other background as the default for new imports. |
 | **AI backgrounds** | The same panel in both editors: prompt → 4 scenes + recent history. Works fully offline: scenes are painted in the browser from the prompt & seed (`js/ai.js`). With an AI service connected in the photo editor, that service makes them. |
 | **Layout** | **Center** puts the product itself, not the photo, in the middle, inside the padding. *Ignore padding on cropped sides* (on by default) leaves out the padding where the photo cuts the product off, and sets it flush against that side unless the opposite side is cut off too. **Original** keeps the photo's framing. Also fit / fill, rotation and flip. **Resize** keeps each photo's own size, crops to the product, or sets a size you type or pick from the list of 57. New photos start centred with 4% padding at 1512 × 1512. |
 | **Adjust & shadow** | The photo editor's effects, for every selected photo at once: *Improve lighting* (each photo is measured on its own), *Match background*, 8 colour sliders, filters, blurs, outline, reflection, perspective, blend modes, pattern, and soft, hard, floating and 2D shadows. They change the product, not the background. New photos start with a light 2D shadow. |
 | **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
-| **Apply to all** | Copy the look (background, placement, output size, shadow, effects, layers) from one image to every other image — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. |
+| **Apply to all** | Copy the look (background, placement, output size, shadow, effects, layers) from one image to every other image, also over edits made by hand — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. Retouching stays with its photo. |
 | **Selection** | Click, Ctrl/Cmd-click to toggle, Shift-click for range, Ctrl+A for all, a whole section from its menu, duplicate (Ctrl+D), delete, rename, quick look. On phones, tap **Select** or long-press a photo; the bottom bar then changes to Edit, Fix cut-out, Apply to all and More. |
 | **Projects** | Autosave to IndexedDB, project picker screen, rename, delete, and `?projectId=…` deep links. |
 | **Export** | PNG / JPG / WebP / auto format, optional 2–4× upscale, export all / selected / one section, live progress with cancel, waits for cut-outs that are still being made, and a single `.zip` download (built in JS, no libraries). |
@@ -59,7 +60,7 @@ The first photo without a plain backdrop asks which model to download:
 
 | Area | What it does |
 | --- | --- |
-| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. Tool shortcuts, your saved designs, and *Open copy in photo editor* in a Batch photo's menu. |
+| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. Tool shortcuts, your saved designs, and *Copy to your designs* in a Batch photo's menu. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
 | **Photo tools** | Crop, replace, *Improve lighting* for dark photos, *Match background* (tints the photo like its background), and **Enhance** (sharpens, cleans up and enlarges small or blurry photos with AI on the device, with a before / after view). Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
@@ -250,6 +251,8 @@ re-photoroom/
     ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
     ├── look.js         The look settings of a batch photo, and how older batches translate to them
     ├── look-controls.js   Effect and background controls, for both editors
+    ├── layers.js       Draws text and shapes, and stores layers of the photo editor in a batch
+    ├── host.js         Tells the photo editor whether Batch shows it on top of itself
     ├── draw.js         Draws effects, shadows and backgrounds, for both editors
     ├── render-item.js  Draws a batch photo
     ├── backdrops.js    AI backgrounds panel, for both editors
@@ -268,6 +271,7 @@ re-photoroom/
     ├── util.js         Icons, formatting and DOM helpers
     └── studio/
         ├── main.js     Start-up, home screen, tool shortcuts, hand-over from Batch
+        ├── in-batch.js Turns a batch photo into a design and back
         ├── editor.js   Canvas interaction, undo, saving, photo operations, export
         ├── panels.js, ui.js   Side panels and shared controls
         ├── tools.js    Full-screen cut-out, retouch and crop
@@ -293,13 +297,14 @@ item = {
     outputSize: { type: 'original' | 'subjectBox' | 'custom', width?, height? },
     fx:         { adjust, filter, blur, outline, shadow, reflection, persp, tile, match }, // only what was changed, see js/look.js
     opacity, blend,
+    photo:      { x, y, s, stretch, crop, whole, flipV, hidden, locked, shadow }, // only after the photo editor, as shares of the picture
     // batches from before December 2026: shadow in pixels, adjust for the whole picture
-    layers:     [ { type: 'text' | 'shape' | 'image', x, y, rot, opacity, ... } ],
+    layers:     [ { type: 'text' | 'shape' | 'image', x, y, rot, opacity, ... } ], // design: from the photo editor; below: behind the photo
   },
 }
 ```
 
-Edits are stored as JSON per image; `document.layers` is drawn over the cut-out subject in order. Undo/redo keeps up to 60 document snapshots.
+Edits are stored as JSON per image; `document.layers` is drawn over the cut-out subject in order, except layers with `below`. Undo/redo keeps up to 60 document snapshots.
 
 ---
 
@@ -327,6 +332,7 @@ Point it at your own backend / image-generation API, return the same shape, and 
 - **Everything is client-side,** so very large batches (200+ high-resolution photos) take a while on a phone; export renders sequentially and can be cancelled.
 - **The photo editor removes the photo's own floor shadow** from cut-outs, but a grey product on a white background may keep some of it. Use *Fix cut-out* to erase the rest.
 - **Retouch and expand copy nearby texture.** They work on plain or repeating surfaces, not on faces, text or complex scenes.
+- **Retouching an enhanced photo in Batch makes the enhancement permanent.** Undo still takes it back; *Remove enhancement* does not.
 - **Enhance redraws detail.** Logos, small text and fabric can come out wrong, so compare before using it. It takes seconds to minutes per photo, so a large batch can take hours. In Batch, each enhanced photo is saved beside its original and needs more storage. Large photos are reduced to 0.8 megapixels for the model, so it helps sharp ones little.
 - **Larger sizes in Batch export are resampled,** not AI super-resolution; the export dialog says so.
 - **Data lives in this browser only.** Clearing site data removes projects; there is no cloud sync or account.

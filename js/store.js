@@ -14,7 +14,7 @@ import {
   moveCutout,
   releaseCanvas,
 } from './imageproc.js';
-import { resetLook, setBackground, setLook } from './look.js';
+import { resetLook, setBackground, setLook, showCut, unplace } from './look.js';
 import { renderItem } from './render-item.js';
 import { NEEDS_MODEL, withoutModel } from './matte.js';
 import { createZip, uniqueNames } from './zip.js';
@@ -293,7 +293,7 @@ export class BatchStore extends EventTarget {
   async _loadBlobs(project) {
     const ids = [project.defaultBackground?.blobId];
     for (const item of Object.values(project.items || {})) {
-      ids.push(item.sourceBlobId, item.cutoutBlobId, item.doc?.background?.blobId, ...(item.doc?.layers || []).map((l) => l.blobId));
+      ids.push(item.sourceBlobId, item.cutoutBlobId, item.doc?.background?.blobId, ...(item.doc?.layers || []).flatMap((l) => [l.blobId, l.srcId, l.maskId]));
       if (item.enhance?.from) ids.push(item.enhance.from.sourceBlobId, item.enhance.from.cutoutBlobId);
     }
     await Promise.all(
@@ -755,6 +755,7 @@ export class BatchStore extends EventTarget {
     const item = this.project?.items[id];
     if (item?.status !== 'ready' || (sourceBlobId && item.sourceBlobId !== sourceBlobId)) return false;
     this.pushHistory();
+    showCut(item.doc);
     if (res.whole) Object.assign(item, { cutoutOk: false, cutoutBlobId: null, cutoutBox: null, cutoutCoverage: 0, cutoutMethod: 'manual' });
     else this._setCutout(item, res);
     this.emit({ ids: [id], panel: true, history: true });
@@ -817,6 +818,7 @@ export class BatchStore extends EventTarget {
     if (!items.length) return 0;
     this.pushHistory();
     for (const item of items) {
+      showCut(item.doc);
       item.status = 'processing';
       item.error = null;
       item.recut = true;
@@ -831,7 +833,8 @@ export class BatchStore extends EventTarget {
    * item.enhance is { state } and more:
    *   queued  waits for its turn. large: also if it is large already. tries: how often it was started
    *   failed  can be tried again
-   *   done    from: the version before, to go back to. cutoutBlobId: the cut-out as it was then moved over
+   *   done    from: the version before, to go back to; missing once the photo was retouched since then.
+   *           cutoutBlobId: the cut-out as it was then moved over
    * Like cut-outs, the work runs in the background, outside undo. It never runs beside a cut-out:
    * phones cannot hold both models.
    */
@@ -1042,19 +1045,24 @@ export class BatchStore extends EventTarget {
 
   /** Saves the images first: a project must not point to a photo that did not fit on the device. */
   async _keep({ blob, dims, cut }) {
-    const save = async (b) => {
-      const id = uid('blob');
-      // If nothing can be saved here, the user already knows, and works in memory.
-      if (!this._saveWarned) {
-        await db.putBlob(id, b).catch((e) => {
-          console.warn('saving an image failed', e);
-          throw Object.assign(new Error('Enhance stopped, because the result could not be saved on this device.'), { unsaved: true });
-        });
-      }
-      this.blobs.set(id, b);
-      return id;
-    };
+    const save = (b) => this.keepBlob(b).catch(() => {
+      throw Object.assign(new Error('Enhance stopped, because the result could not be saved on this device.'), { unsaved: true });
+    });
     return { sourceBlobId: await save(blob), sourceDims: dims, cut: cut && { cutoutBlobId: await save(cut.blob), cutoutBox: cut.box, cutoutCoverage: cut.coverage } };
+  }
+
+  /** Stores an image and resolves to its id; fails if it does not fit on the device. */
+  async keepBlob(blob) {
+    const id = uid('blob');
+    // If nothing can be saved here, the user already knows, and works in memory.
+    if (!this._saveWarned) {
+      await db.putBlob(id, blob).catch((e) => {
+        console.warn('saving an image failed', e);
+        throw e;
+      });
+    }
+    this.blobs.set(id, blob);
+    return id;
   }
 
   _useEnhanced(item, { cut, ...photo }) {
@@ -1088,7 +1096,7 @@ export class BatchStore extends EventTarget {
     const back = [];
     for (const id of ids) {
       const item = this.project?.items[id];
-      if (item?.status !== 'ready' || item.enhance?.state !== 'done') continue;
+      if (item?.status !== 'ready' || !item.enhance?.from) continue;
       const { sourceBlobId, cutoutBlobId, cutoutMethod, enhance: { from, cutoutBlobId: moved } } = item;
       let version = from;
       if (cutoutBlobId !== moved) {
@@ -1235,6 +1243,39 @@ export class BatchStore extends EventTarget {
     this.scheduleSave();
   }
 
+  // ------------------------------------------------------ in the photo editor
+  /**
+   * Edits of the photo editor, see studio/in-batch.js. patch: the new name, doc and, if the photo
+   * itself changed, its version and enhance. All of one visit is one undo step: the first call returns
+   * it, and the later ones get it back.
+   */
+  saveEdit(id, patch, step) {
+    const item = this.project?.items[id];
+    if (!item) return null;
+    if (!step) {
+      const before = deepClone(item);
+      this.pushHistory();
+      step = { id, before, snap: this.past.at(-1) };
+    }
+    const { enhance, ...fields } = deepClone(patch);
+    Object.assign(item, fields);
+    if (enhance) item.enhance = enhance;
+    else if (enhance === null) delete item.enhance;
+    this.touch();
+    this.emit({ ids: [id], panel: true, history: true });
+    this.scheduleSave();
+    this.scheduleThumbnail();
+    return step;
+  }
+
+  /** The visit is over. If everything was taken back, there is nothing to undo here either. */
+  endEdit(step) {
+    const item = this.project?.items[step.id];
+    if (!item || !same(item, step.before) || this.past.at(-1) !== step.snap) return;
+    this.past.pop();
+    this.emit({ history: true });
+  }
+
   // ----------------------------------------------------------------- sections
   addSection(name = 'New section') {
     if (!this.project) return;
@@ -1351,19 +1392,26 @@ export class BatchStore extends EventTarget {
 
   applyBackground(bg) {
     this.updateSelectedDocs((doc) => {
+      // Shown whole and shown cut out, a photo needs different places.
+      if (bg.type === 'original') unplace(doc);
+      showCut(doc);
       doc.background = deepClone(bg);
     });
     this.scheduleThumbnail();
   }
 
-  setPlacement(patch) {
+  setPlacement(patch, opts) {
     this.updateSelectedDocs((doc) => {
+      // A photo that was moved by hand can be turned where it is; all else puts it back in line.
+      if (Object.keys(patch).some((k) => !['rotation', 'flipH'].includes(k))) unplace(doc);
       doc.placement = { ...doc.placement, ...patch };
-    });
+    }, opts);
   }
 
   resetPlacement() {
     this.updateSelectedDocs((doc) => {
+      unplace(doc);
+      if (doc.photo) delete doc.photo.flipV;
       doc.placement = { type: 'center', insetPct: 4, mode: 'fit', rotation: 0, flipH: false };
     });
   }
@@ -1435,7 +1483,9 @@ export class BatchStore extends EventTarget {
       const arr = doc.layers || [];
       const i = arr.findIndex((x) => x.id === id);
       const j = i + dir;
-      if (i >= 0 && j >= 0 && j < arr.length) [arr[i], arr[j]] = [arr[j], arr[i]];
+      // Layers of the photo editor can be behind the photo. The next step up brings them in front of it.
+      if (dir > 0 && arr[i]?.below && !arr[j]?.below) delete arr[i].below;
+      else if (i >= 0 && j >= 0 && j < arr.length && !arr[i].below === !arr[j].below) [arr[i], arr[j]] = [arr[j], arr[i]];
     });
     this.emit({ panel: true });
   }

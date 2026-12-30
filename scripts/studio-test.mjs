@@ -199,7 +199,475 @@ function pressing(page) {
   return { all, seen };
 }
 
+/** For the scenarios with the photo editor on top of Batch. */
+async function batchOf(page, count, looks = []) {
+  await page.goto(`${base}/batch.html`);
+  await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+  await page.evaluate(async ([count, looks]) => {
+    const { store } = window.__rePhotoroom;
+    const files = await (await import('/scripts/test-photos.js')).makeDemoFiles(Math.min(12, count));
+    await store.addFiles(Array.from({ length: count }, (_, i) => files[i % 12]));
+    while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+    looks.forEach((look, i) => Object.assign(store.allItemsInOrder()[i].doc, look));
+    await store.flush();
+  }, [count, looks]);
+  const frame = () => page.frames().find((f) => f.parentFrame());
+  /** Opens a photo in place; resolves to the frame of the editor. */
+  page.openIn = async (n = 0) => {
+    await page.locator('.tile-menu-btn').nth(n).click();
+    await page.click('.menu-item:has-text("Edit in photo editor")');
+    await page.waitForSelector('.editor-frame.ready');
+    await page.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'));
+    return frame();
+  };
+  page.closeIn = async () => {
+    await frame().evaluate(() => { window.__studio.backToBatch(); });
+    await page.waitForFunction(() => !document.querySelector('.editor-frame') && !document.querySelector('#app').inert);
+  };
+  page.stepIn = async (id) => {
+    await frame().click(id);
+    await frame().waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'));
+    await page.waitForTimeout(150);
+  };
+  /** How many percent of the pixels differ between photo n in Batch and the design in the editor, saved first. */
+  page.differ = (n = 0) => page.evaluate(async (n) => {
+    const { store } = window.__rePhotoroom;
+    const { renderItem } = await import('./js/render-item.js');
+    const inner = document.querySelector('.editor-frame').contentWindow;
+    await inner.__studio.E.flush();
+    const a = await renderItem(store.allItemsInOrder()[n], store.getBlob);
+    const b = await inner.eval(`import('./js/studio/render.js').then((r) => r.renderDoc(window.__studio.ed.doc))`);
+    const [w, h] = [240, Math.round((240 * a.height) / a.width)];
+    const [p, q] = [a, b].map((c) => {
+      const s = document.createElement('canvas');
+      Object.assign(s, { width: w, height: h });
+      const x = s.getContext('2d', { willReadFrequently: true });
+      x.imageSmoothingQuality = 'high';
+      x.drawImage(c, 0, 0, w, h);
+      return x.getImageData(0, 0, w, h).data;
+    });
+    let differ = 0;
+    for (let i = 0; i < p.length; i += 4) if ([0, 1, 2, 3].some((k) => Math.abs(p[i + k] - q[i + k]) > 12)) differ++;
+    return Math.abs(a.width / a.height - b.width / b.height) > 0.01 ? 100 : (100 * differ) / (w * h);
+  }, n);
+  page.item = (n = 0) => page.evaluate((i) => JSON.parse(JSON.stringify(window.__rePhotoroom.store.allItemsInOrder()[i])), n);
+  return frame;
+}
+
 const scenarios = {
+  /** Every kind of edit on a batch photo looks the same back in Batch, and the same again when it is opened next time. */
+  async editsInBatch() {
+    const page = await open();
+    const grey = { type: 'color', color: [200, 210, 220, 1] };
+    // Each case: how the photo looks in Batch before, and what is then done in the photo editor.
+    const cases = {
+      nothing: [{}, () => {}],
+      moved: [{}, ({ l }) => Object.assign(l, { x: l.x + 200, y: l.y - 150, w: l.w * 0.6, h: l.h * 0.6, rot: 25 })],
+      stretched: [{ background: grey }, ({ l }) => Object.assign(l, { w: l.w * 0.5, flipV: true, flipH: true })],
+      'cropped, with shadow': [{ background: grey }, ({ l, E }) => {
+        const c = l.crop;
+        l.crop = { x: c.x, y: c.y, w: c.w / 2, h: c.h * 0.7 };
+        Object.assign(l, { w: l.w / 2, h: l.h * 0.7, x: l.x - 100 });
+      }],
+      'effects and background': [{ fx: { match: true } }, ({ l, doc }) => {
+        Object.assign(l.fx, { gain: [1.1, 1, 0.8] });
+        Object.assign(l.fx.adjust, { warmth: 40, light: true });
+        Object.assign(l.fx.outline, { on: true, width: 40 });
+        l.opacity = 80;
+        doc.bg = { type: 'gradient', from: '#ffcc88', to: '#445566', angle: 30 };
+      }],
+      template: [{}, async ({ E, model }) => E.setTemplate(model.TEMPLATES.find((t) => t.id === 'badge'))],
+      'resized template': [{ background: grey }, async ({ E, model }) => {
+        await E.setTemplate(model.TEMPLATES.find((t) => t.id === 'price'));
+        await E.resizeTo(1080, 1920, 'fit');
+      }],
+      'batch layers, one changed': [{ background: grey, layers: [
+        { id: 'lyr_a', type: 'text', text: 'Left', font: 'Georgia', size: 0.08, color: '#aa0000', bold: true, align: 'left', x: 0.1, y: 0.1, rot: 0, opacity: 1, lineHeight: 1.15 },
+        { id: 'lyr_b', type: 'shape', shape: 'star', fill: '#ffcc00', x: 0.8, y: 0.8, w: 0.3, h: 0.3, rot: 10, opacity: 0.9, points: 5, innerRatio: 0.45 },
+      ] }, ({ doc }) => { doc.layers.find((o) => o.id === 'lyr_b').fill = '#00aa66'; }],
+      'photo twice': [{ background: grey }, ({ l, doc }) => {
+        Object.assign(l, { w: l.w / 2, h: l.h / 2, x: doc.w * 0.3 });
+        doc.layers.unshift({ ...structuredClone(l), id: 'lyr_twin', x: doc.w * 0.7, opacity: 40 });
+      }],
+      'background kept': [{ background: grey }, ({ l, E }) => E.restoreBackground(l)],
+      'own background, cut out': [{ background: { type: 'original' } }, ({ l, E }) => E.cutOutOnWhite(l)],
+      'own background, smaller': [{ background: { type: 'original' } }, ({ l, doc }) => {
+        Object.assign(l, { w: l.w * 0.6, h: l.h * 0.6, rot: 10 });
+        l.fx.shadow.type = 'drop';
+        doc.bg = { type: 'color', color: '#336699' };
+      }],
+      'older look': [{ fx: undefined, shadow: { type: 'hard', intensity: 60, blur: 20, dx: 50, dy: 30 }, adjust: { brightness: -20, contrast: 10, saturation: -20 }, background: grey }, ({ l }) => { l.fx.adjust.warmth = 30; }],
+      'product only': [{ outputSize: { type: 'subjectBox' }, background: grey }, ({ l }) => Object.assign(l, { w: l.w * 0.8, h: l.h * 0.8 })],
+      'photo size': [{ outputSize: { type: 'original' }, background: grey }, ({ l }) => { l.x += 60; }],
+      hidden: [{ background: grey }, ({ l }) => { l.hidden = true; }],
+    };
+    const names = Object.keys(cases);
+    const frame = await batchOf(page, names.length, Object.values(cases).map(([look]) => look));
+    const before = await page.evaluate(() => JSON.parse(JSON.stringify(window.__rePhotoroom.store.allItemsInOrder())));
+    let f = await page.openIn(0);
+    const off = [];
+    for (const [n, name] of names.entries()) {
+      if (n) await page.stepIn('#btnNext');
+      const same = await page.differ(n);
+      check(same < 1.5, `${name}: looks different when opened (${same.toFixed(1)}%)`);
+      await f.evaluate(`(async () => {
+        const { E, ed } = window.__studio;
+        const model = await import('./js/studio/model.js');
+        const l = ed.doc.layers.find((o) => o.id === 'photo');
+        await (${cases[name][1]})({ E, l, doc: ed.doc, model });
+        await E.refresh();
+        E.commit();
+      })()`);
+      await f.evaluate(() => window.__studio.E.flush());
+      const d = await page.differ(n);
+      off.push([name, d]);
+      await page.shot(`in-batch-${name.replace(/\W+/g, '-')}`);
+    }
+    console.log(`  after editing, Batch differs: ${off.map(([n, d]) => `${n} ${d.toFixed(1)}%`).join(', ')}`);
+    check((await page.item(0)).doc && JSON.stringify((await page.item(0)).doc) === JSON.stringify(before[0].doc), 'a photo that was only looked at changed');
+    // Opened again: the same design.
+    const again = [];
+    for (let n = names.length - 1; n >= 0; n--) {
+      const d = await page.differ(n);
+      again.push([names[n], d]);
+      const doc = await f.evaluate(() => JSON.stringify(window.__studio.ed.doc.layers.map(({ iw, ih, ...l }) => l), (k, v) => (typeof v === 'number' ? +v.toFixed(2) : v)));
+      const kept = await page.evaluate(async (n) => {
+        const { store } = window.__rePhotoroom;
+        const inner = document.querySelector('.editor-frame').contentWindow;
+        const item = JSON.stringify(store.allItemsInOrder()[n].doc);
+        const { doc } = inner.__studio.ed;
+        doc.bg = { ...doc.bg, t: 1 }; // a change that is taken back
+        inner.__studio.E.commit();
+        await inner.__studio.E.flush();
+        inner.__studio.E.undo();
+        await inner.__studio.E.flush();
+        return item === JSON.stringify(store.allItemsInOrder()[n].doc);
+      }, n);
+      check(doc && kept, `${names[n]}: taking a change back did not bring the settings back`);
+      if (n) await page.stepIn('#btnPrev');
+    }
+    for (const [name, d] of [...off, ...again]) check(d < 1.5, `${name}: Batch and the photo editor differ by ${d.toFixed(1)}%`);
+    await page.closeIn();
+    // One undo step for each photo that was changed.
+    const undone = await page.evaluate(() => {
+      const { store } = window.__rePhotoroom;
+      const steps = store.past.length;
+      while (store.canUndo() && store.itemCount) {
+        if (store.past.at(-1).items && !Object.keys(store.past.at(-1).items).length) break; // before the photos were added
+        store.undo();
+      }
+      return { steps, items: JSON.parse(JSON.stringify(store.allItemsInOrder())) };
+    });
+    check(undone.steps === names.length, `${names.length - 1} photos were changed, but there are ${undone.steps - 1} undo steps`);
+    for (const [i, item] of undone.items.entries()) check(JSON.stringify(item.doc) === JSON.stringify(before[i].doc) && item.sourceBlobId === before[i].sourceBlobId && item.cutoutBlobId === before[i].cutoutBlobId, `${names[i]}: undo did not bring it back`);
+    return page;
+  },
+
+  /** The photo editor on top of Batch, used by hand: tools, next photo, back, Apply to all, undo. */
+  async photoInBatch() {
+    const page = await open();
+    const frame = await batchOf(page, 4);
+    const ids = await page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => i.id));
+    // A photo larger than designs keep, so that lost quality shows; and one that is still being cut out meanwhile.
+    await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const c = document.createElement('canvas');
+      Object.assign(c, { width: 3800, height: 2600 });
+      const x = c.getContext('2d');
+      x.fillStyle = '#e9e9e9';
+      x.fillRect(0, 0, 3800, 2600);
+      x.fillStyle = '#1b6e5a';
+      x.fillRect(900, 600, 2000, 1400);
+      x.fillStyle = '#ffffff';
+      for (let i = 0; i < 100; i++) x.fillRect(1000 + i * 18, 700, 9, 1200); // fine stripes
+      x.fillStyle = '#d02020';
+      x.fillRect(300, 300, 200, 200); // to be painted away
+      const blob = await new Promise((ok) => c.toBlob(ok, 'image/jpeg', 0.97));
+      await store.addFiles([new File([blob], 'Large photo.jpg', { type: 'image/jpeg' })]);
+      while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+    });
+    await page.locator('.tile').nth(1).click();
+    await page.waitForSelector('[data-insp="photo-editor"]');
+    await page.click('[data-insp="photo-editor"]');
+    await page.waitForSelector('.editor-frame.ready');
+    let f = frame();
+    await f.waitForFunction(() => document.querySelector('#busy').classList.contains('hidden'));
+    check(await page.evaluate(() => document.activeElement.matches('.editor-frame')), 'the photo editor should have the keyboard');
+    check((await f.innerText('#photoCount')) === '2 / 5' && await f.locator('#btnHome[aria-label="Back to batch"]').count(), 'the photo editor should show which photo of the batch it is');
+    await page.waitForTimeout(300);
+    await page.shot('in-batch-open');
+
+    // Drag, by mouse.
+    const inner = await page.locator('.editor-frame').boundingBox();
+    const box = await f.locator('#view').boundingBox();
+    const drag = async (from, to) => {
+      await page.mouse.move(box.x + box.width * from[0], box.y + box.height * from[1]);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width * (from[0] + to[0]) / 2, box.y + box.height * (from[1] + to[1]) / 2, { steps: 4 });
+      await page.mouse.move(box.x + box.width * to[0], box.y + box.height * to[1], { steps: 4 });
+      await page.mouse.up();
+    };
+    check(inner.width === 1366 && inner.height === 820, 'the photo editor should fill the screen');
+    await drag([0.5, 0.5], [0.63, 0.41]);
+    await f.waitForFunction(() => document.querySelector('#saveState').textContent === 'Saved');
+    let item = await page.item(1);
+    check(item.doc.photo?.s && Math.abs(item.doc.photo.x - 0.63) < 0.03 && Math.abs(item.doc.photo.y - 0.41) < 0.03, `dragging was not saved: ${JSON.stringify(item.doc.photo)}`);
+    check(await page.differ(1) < 1.5, 'the dragged photo looks different in Batch');
+    await f.fill('#docName', 'Dragged');
+    await f.click('#btnNext'); // while the name is still being typed
+    await f.waitForFunction(() => document.querySelector('#photoCount').textContent === '3 / 5' && document.querySelector('#busy').classList.contains('hidden'));
+    check((await page.item(1)).name === 'Dragged', 'the new name was not saved');
+
+    // Text behind the photo, and one in front.
+    await f.evaluate(async () => {
+      const { E, ed } = window.__studio;
+      const { textLayer } = await import('./js/studio/model.js');
+      E.addLayer(textLayer(ed.doc, { text: 'BEHIND', size: 400, y: 300 }), { below: true });
+      E.addLayer(textLayer(ed.doc, { text: 'Front', size: 120, color: '#cc0000', x: 300, y: 1300 }));
+    });
+    check(await page.differ(2) < 1.5, 'text looks different in Batch');
+
+    // Retouch the large photo: only what was painted may lose detail.
+    await page.stepIn('#btnNext');
+    await page.stepIn('#btnNext');
+    check(await f.locator('#btnNext').isDisabled(), 'there is no photo after the last one');
+    const source = await page.item(4);
+    const stripes = await page.differ(4);
+    await f.click('#rail [data-tab="edit"]');
+    await f.click('[data-act="retouch"]');
+    await f.waitForSelector('.tool-stage canvas');
+    const c = await f.locator('.tool-stage canvas').boundingBox();
+    const at = (x, y) => [c.x + (c.width * x) / 3800, c.y + (c.height * y) / 2600];
+    await f.locator('#tSize').evaluate((el) => { el.value = 40; });
+    await page.mouse.move(...at(400, 340));
+    await page.mouse.down();
+    await page.mouse.move(...at(400, 460), { steps: 5 });
+    await page.mouse.up();
+    await f.waitForFunction(() => !document.querySelector('[data-t="undo"]').disabled && document.querySelector('#busy').classList.contains('hidden'));
+    await f.click('[data-t="done"]');
+    await f.waitForFunction(() => document.querySelector('#tool').classList.contains('hidden') && document.querySelector('#busy').classList.contains('hidden') && document.querySelector('#saveState').textContent === 'Saved');
+    const quality = await page.evaluate(async (was) => {
+      const { store } = window.__rePhotoroom;
+      const item = store.allItemsInOrder()[4];
+      const read = async (id) => {
+        const img = await createImageBitmap(store.getBlob(id));
+        const c = document.createElement('canvas');
+        Object.assign(c, { width: img.width, height: img.height });
+        const x = c.getContext('2d');
+        x.drawImage(img, 0, 0);
+        return { w: img.width, h: img.height, red: x.getImageData(400, 400, 1, 1).data[0] - x.getImageData(400, 400, 1, 1).data[1], stripes: x.getImageData(1000, 1200, 400, 1).data };
+      };
+      const [a, b] = [await read(was.sourceBlobId), await read(item.sourceBlobId)];
+      let d = 0;
+      for (let i = 0; i < a.stripes.length; i++) d += Math.abs(a.stripes[i] - b.stripes[i]);
+      return { size: [b.w, b.h], dims: item.sourceDims, red: [a.red, b.red], blur: d / a.stripes.length, cut: !!item.cutoutBlobId && item.cutoutBlobId !== was.cutoutBlobId };
+    }, source);
+    check(quality.size.join() === '3800,2600' && quality.dims.width === 3800, `the retouched photo became smaller: ${JSON.stringify(quality)}`);
+    check(quality.red[0] > 120 && quality.red[1] < 40 && quality.blur < 4 && quality.cut, `retouching went wrong: ${JSON.stringify(quality)}`);
+    const painted = await page.differ(4);
+    check(painted < stripes + 1, `the retouched photo looks different in Batch: ${stripes.toFixed(1)}% before, ${painted.toFixed(1)}% after`);
+
+    // Crop with the tool: the photo stays where it is.
+    await f.evaluate(() => { const { E } = window.__studio; window.cropping = E.openCrop(E.layerById('photo')); });
+    await f.waitForSelector('.tool-stage canvas');
+    const cb = await f.locator('.tool-stage canvas').boundingBox();
+    await page.shot('in-batch-crop');
+    await f.click('[data-t="done"]');
+    await f.waitForFunction(() => document.querySelector('#tool').classList.contains('hidden'));
+    check(cb.width > 100, 'the crop tool did not open');
+
+    // A template saved here outlives the batch: its images are copied.
+    const tpl = await f.evaluate(async () => {
+      const { sdb } = await import('./js/studio/db.js');
+      const { E, ed, setTab } = window.__studio;
+      const { photoLayer } = await import('./js/studio/model.js');
+      const p = E.layerById('photo');
+      E.addLayer({ ...photoLayer(ed.doc, p.srcId, 100, 70, 'Second', 0.2), x: 200, y: 200 });
+      setTab('templates');
+      document.querySelector('[data-act="savetemplate"]').click();
+      await new Promise((r) => setTimeout(r, 100));
+      document.querySelector('#askField').value = 'From a batch';
+      document.querySelector('#askOk').click();
+      for (let i = 0; i < 50; i++) {
+        await new Promise((r) => setTimeout(r, 100));
+        const [t] = await sdb.all('templates');
+        if (t) return { ids: t.layers.map((l) => l.srcId), found: await Promise.all(t.layers.map(async (l) => !!(await sdb.getBlob(l.srcId)))) };
+      }
+      return null;
+    });
+    check(tpl?.ids.length === 1 && !tpl.ids[0].startsWith('blob_') && tpl.found[0], `the template still needs the batch: ${JSON.stringify(tpl)}`);
+    await f.evaluate(() => { window.__studio.E.undo(); });
+
+    // Back: the photo is selected, and Apply to all copies everything but the retouching.
+    await page.stepIn('#btnPrev');
+    await page.stepIn('#btnPrev');
+    await f.click('#btnExport');
+    await page.waitForFunction(() => !document.querySelector('.editor-frame'));
+    check(await page.evaluate((id) => { const { store } = window.__rePhotoroom; return store.selection.size === 1 && store.selection.has(id); }, ids[2]), 'the photo edited last should be selected');
+    await page.waitForTimeout(400);
+    await page.shot('in-batch-back');
+    await page.click('[data-tab="layers"]');
+    check((await page.locator('.layer-item').allInnerTexts()).join().includes('Front'), 'layers of the photo editor should show in Batch');
+    await page.click('[data-layer-id] >> nth=0');
+    await page.fill('#lyText', 'Changed in Batch');
+    await page.locator('#lyText').blur();
+    const cropped = await page.evaluate(() => {
+      const { store } = window.__rePhotoroom;
+      const { doc } = store.firstSelected;
+      doc.photo = { ...doc.photo, x: 0.3, y: 0.6, s: 0.5 };
+      return store.applyEditsToAll();
+    });
+    check(cropped === 4, 'Apply to all should reach the other 4 photos');
+    const all = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const { layOut } = await import('./js/look.js');
+      return store.allItemsInOrder().map((i) => ({ at: layOut(i), text: i.doc.layers.map((l) => l.text).join(), ratio: i.cutoutBox.w / i.cutoutBox.h }));
+    });
+    for (const { at, text, ratio } of all) {
+      const { layer: l } = at;
+      check(text === 'BEHIND,Changed in Batch' && Math.abs(l.x / at.w - 0.3) < 1e-6 && Math.abs(Math.max(l.w / at.w, l.h / at.h) - 0.5) < 1e-6 && Math.abs(l.w / l.h / ratio - 1) < 0.02, `Apply to all: ${JSON.stringify([l, text, ratio])}`);
+    }
+    await page.waitForTimeout(600);
+    await page.shot('in-batch-applied');
+    f = await page.openIn(3);
+    check(await page.differ(3) < 1.5, 'a photo that got the look looks different in the photo editor');
+    await page.closeIn();
+
+    // Batch still works on it: padding centres the photo again, a new size moves the layers along.
+    await page.locator('.tile').nth(3).click();
+    await page.click('[data-tab="layout"]');
+    check(await page.locator('.hint:has-text("Placed by hand")').count(), 'Layout should say that the photo was placed by hand');
+    await page.click('[data-insp="placement-center"]');
+    check(!(await page.item(3)).doc.photo?.s, 'Center should centre the photo again');
+    await page.evaluate(() => window.__rePhotoroom.store.setOutputSize({ type: 'custom', width: 1000, height: 1600 }));
+    f = await page.openIn(3);
+    check(await page.differ(3) < 1.5, 'after resizing in Batch it looks different in the photo editor');
+    await page.closeIn();
+
+    // Saved: the same after a reload, images included.
+    await page.evaluate(() => window.__rePhotoroom.store.flush());
+    const doc = JSON.stringify((await page.item(3)).doc);
+    await page.reload();
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    check(JSON.stringify((await page.item(3)).doc) === doc, 'the edits were gone after a reload');
+    const files = await page.evaluate(async () => (await window.__rePhotoroom.store.exportItems({ pack: 'images' })).files.map((x) => [x.name, x.blob.size]));
+    check(files.length === 5 && files.every(([, size]) => size > 2000), `export: ${JSON.stringify(files)}`);
+    return page;
+  },
+
+  async inBatchPhone() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open(pixel);
+    const frame = await batchOf(page, 3);
+    await page.evaluate(() => document.documentElement.style.setProperty('--safe-area-inset-top', '30px'));
+    const f = await page.openIn(1);
+    await page.waitForTimeout(400);
+    await page.shot('in-batch-phone');
+    const bar = await f.evaluate(() => {
+      const seen = [...document.querySelectorAll('.topbar button, .topbar input')].filter((b) => b.offsetWidth).map((b) => {
+        const r = b.getBoundingClientRect();
+        return { id: b.id, l: r.left, r: r.right, t: r.top, w: r.width, h: r.height };
+      });
+      return { seen, wide: document.documentElement.scrollWidth - innerWidth, width: innerWidth };
+    });
+    check(bar.wide <= 0 && bar.seen.every((b) => b.l >= 0 && b.r <= bar.width + 0.5), `the top bar does not fit: ${JSON.stringify(bar)}`);
+    check(bar.seen.every((b) => b.t >= 30), 'the top bar should stay below the notch');
+    for (const id of ['btnHome', 'btnPrev', 'btnNext', 'btnUndo', 'docName']) check(bar.seen.some((b) => b.id === id), `${id} is missing on a phone`);
+    const sorted = bar.seen.sort((a, b) => a.l - b.l);
+    check(sorted.every((b, i) => !i || b.l >= sorted[i - 1].r - 0.5), `the top bar overlaps: ${JSON.stringify(sorted)}`);
+
+    // Drag with a finger, then the back button of the phone: first closes a tool, then the editor.
+    const s = await f.locator('#view').boundingBox();
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 0 }] });
+    await touch('touchStart', s.x + s.width / 2, s.y + s.height / 2);
+    for (const d of [10, 30, 45, 55, 60, 60]) {
+      await touch('touchMove', s.x + s.width / 2 + d, s.y + s.height / 2);
+      await page.waitForTimeout(40); // faster is a fling, which swallows the next tap
+    }
+    await touch('touchEnd');
+    await f.locator('[data-act="cutout"]').tap();
+    await f.waitForSelector('#tool:not(.hidden)');
+    const back = () => page.evaluate(() => window.__rePhotoroom.goBack());
+    check(await back() && await page.locator('.editor-frame').count(), 'Back should close the tool first');
+    await f.waitForSelector('#tool', { state: 'hidden' });
+    await back(); // may take away the selection first
+    if (await page.locator('.editor-frame').count()) await back();
+    await page.waitForFunction(() => !document.querySelector('.editor-frame'));
+    check((await page.item(1)).doc.photo?.x > 0.55, `dragging by finger was not saved: ${JSON.stringify((await page.item(1)).doc.photo)}`);
+    await page.waitForTimeout(400);
+    await page.shot('in-batch-phone-back');
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'Batch is wider than the screen afterwards');
+    return page;
+  },
+  async inBatchTrouble() {
+    const page = await open();
+    const frame = await batchOf(page, 3);
+    const state = (n) => page.evaluate((n) => JSON.parse(JSON.stringify(window.__rePhotoroom.store.allItemsInOrder()[n])), n);
+
+    // Enhance in the photo editor counts as the enhancement of Batch, which can remove it.
+    await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const c = document.createElement('canvas');
+      Object.assign(c, { width: 240, height: 240 });
+      const x = c.getContext('2d');
+      x.fillStyle = '#fff';
+      x.fillRect(0, 0, 240, 240);
+      x.fillStyle = '#36a';
+      x.fillRect(60, 40, 120, 160);
+      await store.addFiles([new File([await new Promise((ok) => c.toBlob(ok))], 'Small.png', { type: 'image/png' })]);
+      while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+    });
+    const small = await state(3);
+    let f = await page.openIn(3);
+    await f.click('[data-act="aienhance"]');
+    await f.waitForFunction(() => !document.querySelector('#tool').classList.contains('hidden') || document.querySelector('.modal'), null, { timeout: 60000 });
+    await f.waitForSelector('[data-t="done"]:not([disabled])', { timeout: 60000 });
+    await f.click('[data-t="done"]');
+    await f.waitForFunction(() => document.querySelector('#tool').classList.contains('hidden') && document.querySelector('#busy').classList.contains('hidden') && document.querySelector('#saveState').textContent === 'Saved');
+    let now = await state(3);
+    check(now.sourceDims.width === 480 && now.enhance?.state === 'done' && now.enhance.from?.sourceBlobId === small.sourceBlobId && now.cutoutBlobId !== small.cutoutBlobId, `enhancing in place: ${JSON.stringify(now)}`);
+    check(await page.differ(3) < 1.5, 'the enhanced photo looks different in Batch');
+    await page.closeIn();
+    await page.evaluate((id) => window.__rePhotoroom.store.revertEnhance([id]), small.id);
+    now = await state(3);
+    check(now.sourceBlobId === small.sourceBlobId && now.cutoutBlobId === small.cutoutBlobId && !now.enhance, `the enhancement could not be removed: ${JSON.stringify(now)}`);
+
+    // Photos that arrive meanwhile are cut out in the background, and neither edit is lost.
+    f = await page.openIn(0);
+    const adding = page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const files = await (await import('/scripts/test-photos.js')).makeDemoFiles(6);
+      await store.addFiles(files.slice(3));
+      while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+    });
+    await f.evaluate(() => { const { E } = window.__studio; const l = E.layerById('photo'); l.rot = 25; E.commit(); });
+    await adding;
+    await page.closeIn();
+    check((await state(0)).doc.placement.rotation === 25 && (await state(6)).cutoutBlobId, 'an edit or a cut-out was lost');
+    await page.evaluate(() => window.__rePhotoroom.store.undo());
+    check(!(await state(0)).doc.placement?.rotation, 'Undo in Batch should take the visit back');
+
+    // The photo disappears meanwhile (another tab): say so, and do not trap the user.
+    f = await page.openIn(1);
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.deleteItems([store.allItemsInOrder()[1].id]); });
+    await f.evaluate(() => { const { E } = window.__studio; E.layerById('photo').rot = 5; E.commit(); });
+    await f.click('#btnHome');
+    await f.waitForSelector('text=Leave without saving?');
+    check(await f.locator('text=no longer in the batch').count(), 'the message should say why it was not saved');
+    await page.shot('in-batch-lost');
+    await f.click('.modal .btn:has-text("Leave")');
+    await page.waitForFunction(() => !document.querySelector('.editor-frame') && !document.querySelector('#app').inert);
+
+    // An image that cannot be read: back in Batch, with a message.
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; const i = store.allItemsInOrder()[1]; store.blobs.set(i.sourceBlobId, new Blob(['broken'], { type: 'image/png' })); });
+    await page.locator('.tile-menu-btn').nth(1).click();
+    await page.click('.menu-item:has-text("Edit in photo editor")');
+    await page.waitForSelector('text=This photo could not be opened in the photo editor.');
+    await page.waitForFunction(() => !document.querySelector('.editor-frame') && !document.querySelector('#app').inert);
+    page.errors = page.errors.filter((m) => !/no longer in the batch|decode|could not be|ERR_FILE|InvalidState/i.test(m));
+    return page;
+  },
   async effects() {
     const page = await open();
     await page.shot('home');
@@ -1541,9 +2009,10 @@ const scenarios = {
       await page.waitForSelector('body[data-ready]');
       await page.begin('remove', 1);
       check((await page.layer()).maskId, 'background remover should work offline');
-      await page.goto(`${base}/batch.html`);
-      await page.waitForFunction(() => window.__rePhotoroom);
+      await batchOf(page, 2);
       check((await page.title()).includes('Batch'), 'Batch should open offline too');
+      const f = await page.openIn(1);
+      check(await f.locator('#photoCount').innerText() === '2 / 2', 'the photo editor should open in Batch offline');
     } finally {
       offline = false;
     }
@@ -1720,7 +2189,7 @@ const scenarios = {
     });
     await page.waitForTimeout(1500);
     await page.locator('.tile-menu-btn').first().click();
-    await page.click('.menu-item:has-text("photo editor")');
+    await page.click('.menu-item:has-text("Copy to your designs")');
     await page.waitForSelector('body[data-ready][data-view="editor"]');
     const d = await page.doc();
     check(d.bg.type === 'gradient' && d.layers[0].maskId && d.layers[1].text === 'From batch', 'the batch photo was not carried over');

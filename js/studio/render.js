@@ -3,16 +3,18 @@
  * to the output. preload() fetches images, after which drawing is synchronous,
  * so dragging and video recording stay smooth.
  */
-import { acquireImage, releaseCanvas } from '../imageproc.js';
+import { MAX_EXPORT_SIDE, acquireImage, releaseCanvas } from '../imageproc.js';
 import { measureLight } from '../light.js';
 import { fillBackground, layerShadow, needsShadow, paintBackdrop, paintLayer, placeLayer } from '../draw.js';
+import { host } from '../host.js';
+import { drawShape, drawText } from '../layers.js';
 import { clamp, uid } from '../util.js';
 import { sdb } from './db.js';
-import { copyCanvas, css, makeCanvas } from './fx.js';
+import { copyCanvas, css, gaussian, isOpaque, makeCanvas } from './fx.js';
 
 const coarse = window.matchMedia('(pointer: coarse)').matches;
-/** Longest side of stored photos: keeps phones within their canvas memory. */
-export const MAX_SIDE = coarse ? 2048 : 3000;
+/** Longest side of photos while they are edited: keeps phones within their canvas memory. Designs store them at this size, batches keep the original. */
+export const MAX_SIDE = coarse ? 2048 : host ? MAX_EXPORT_SIDE : 3000;
 
 /* --------------------------------------------------------------- assets */
 const images = new Map(); // blob id -> canvas, least recently used first
@@ -37,6 +39,9 @@ function remember(id, canvas) {
   images.set(id, canvas);
 }
 
+/** The stored file of an image: from the batch, or from the designs. */
+export const imageBlob = (id) => (host && id.startsWith('blob_') ? host.getBlob(id) : sdb.getBlob(id));
+
 export async function loadImage(id) {
   if (images.has(id)) {
     remember(id, images.get(id));
@@ -44,9 +49,9 @@ export async function loadImage(id) {
   }
   if (!loading.has(id)) {
     loading.set(id, (async () => {
-      const blob = await sdb.getBlob(id);
+      const blob = await imageBlob(id);
       if (!blob) throw new Error('An image of this design is missing');
-      const canvas = await blobToCanvas(blob, 4096);
+      const canvas = await blobToCanvas(blob, host ? MAX_SIDE : 4096);
       remember(id, canvas);
       return canvas;
     })().finally(() => loading.delete(id)));
@@ -63,6 +68,62 @@ export async function storeImage(source, type) {
   return id;
 }
 
+/** Stores a file as it is, with the canvas to edit it on. */
+export async function storeFile(blob, canvas) {
+  const id = uid('img');
+  await sdb.putBlob(id, blob);
+  remember(id, canvas);
+  return id;
+}
+
+/**
+ * Stores a photo after it was retouched. Large photos are retouched on a smaller copy, so only
+ * what was painted comes from there: the rest keeps every pixel. id: the photo before.
+ */
+export async function storeRetouched(id, before, after) {
+  const type = isOpaque(after) ? 'image/jpeg' : 'image/png';
+  const blob = host && (await imageBlob(id));
+  const img = blob && (await acquireImage(blob));
+  try {
+    const s = img ? Math.min(1, MAX_EXPORT_SIDE / Math.max(img.width, img.height)) : 0;
+    if (img && img.width * s > before.width + 1 && before.width === after.width && before.height === after.height) {
+      const full = copyCanvas(img.src, img.width * s, img.height * s);
+      const patch = painted(before, after);
+      const ctx = full.getContext('2d');
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(patch, 0, 0, full.width, full.height);
+      const file = await canvasBlob(full, type, 0.95);
+      releaseCanvas(full);
+      releaseCanvas(patch);
+      return await storeFile(file, after);
+    }
+  } finally {
+    img?.release();
+  }
+  return storeImage(after, type);
+}
+
+/** The pixels of `after` that differ from `before`, with a soft edge. */
+function painted(before, after) {
+  const { width: w, height: h } = after;
+  const [a, b] = [before, after].map((c) => c.getContext('2d').getImageData(0, 0, w, h).data);
+  const mask = makeCanvas(w, h);
+  const m = mask.getContext('2d', { willReadFrequently: true });
+  const img = m.createImageData(w, h);
+  for (let i = 0; i < a.length; i += 4) {
+    if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) img.data[i + 3] = 255;
+  }
+  m.putImageData(img, 0, 0);
+  const wide = makeCanvas(w, h);
+  const x = wide.getContext('2d', { willReadFrequently: true });
+  for (const [dx, dy] of [[0, 0], [2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, -2], [2, -2], [-2, 2]]) x.drawImage(mask, dx, dy);
+  gaussian(wide, 1);
+  releaseCanvas(mask);
+  x.globalCompositeOperation = 'source-in';
+  x.drawImage(after, 0, 0);
+  return wide;
+}
+
 export const docBlobIds = (doc) =>
   [doc.bg.blobId, ...doc.layers.flatMap((l) => [l.srcId, l.maskId])].filter(Boolean);
 
@@ -73,181 +134,6 @@ export async function preload(doc) {
   for (const id of images.keys()) {
     if (images.size <= MAX_IMAGES) break;
     if (!keep.has(id)) images.delete(id);
-  }
-}
-
-/* ----------------------------------------------------------------- text */
-export const FONTS = {
-  Inter: '"Inter", "Segoe UI", system-ui, -apple-system, sans-serif',
-  Arial: 'Arial, Helvetica, sans-serif',
-  'Arial Black': '"Arial Black", "Arial Bold", Gadget, sans-serif',
-  Impact: 'Impact, "Haettenschweiler", "Arial Narrow Bold", sans-serif',
-  Verdana: 'Verdana, Geneva, sans-serif',
-  'Trebuchet MS': '"Trebuchet MS", "Lucida Grande", sans-serif',
-  Georgia: 'Georgia, "Times New Roman", serif',
-  'Times New Roman': '"Times New Roman", Times, serif',
-  Didot: 'Didot, "Bodoni MT", "Playfair Display", Georgia, serif',
-  'Courier New': '"Courier New", Courier, monospace',
-  Script: '"Segoe Script", "Snell Roundhand", "Dancing Script", cursive',
-};
-const fontOf = (l, px) => `${l.italic ? 'italic ' : ''}${l.bold ? 700 : 400} ${px}px ${FONTS[l.font] || `"${l.font}", sans-serif`}`;
-
-const measure = makeCanvas(1, 1).getContext('2d');
-
-/** Line breaks and box of a text layer, in document pixels. */
-export function layoutText(l) {
-  measure.font = fontOf(l, l.size);
-  const spacing = (l.spacing || 0) * l.size;
-  const width = (s) => measure.measureText(s).width + spacing * Math.max(0, [...s].length - 1);
-  const lines = [];
-  for (const raw of String(l.text || ' ').split('\n')) {
-    if (!l.wrapW) {
-      lines.push(raw);
-      continue;
-    }
-    let cur = '';
-    for (const word of raw.split(' ')) {
-      const next = cur ? `${cur} ${word}` : word;
-      if (cur && width(next) > l.wrapW) {
-        lines.push(cur);
-        cur = word;
-      } else cur = next;
-    }
-    lines.push(cur);
-  }
-  const widths = lines.map(width);
-  const lh = l.size * (l.lineHeight || 1.15);
-  const textW = Math.max(l.wrapW || 0, 1, ...widths);
-  const pad = l.box?.on ? l.box.pad * l.size : 0;
-  let w = textW;
-  let h = lh * lines.length;
-  let arc = null;
-  if (l.curve) {
-    // Bend a single line around a circle; the sign picks which way.
-    const total = widths.reduce((a, b) => a + b, 0) || 1;
-    const angle = (Math.abs(l.curve) / 100) * Math.PI * 1.9;
-    const r = total / angle;
-    arc = { r, angle, total };
-    w = angle >= Math.PI ? 2 * (r + l.size) : 2 * (r + l.size / 2) * Math.sin(angle / 2) + l.size;
-    h = r * (1 - Math.cos(Math.min(Math.PI, angle / 2))) + l.size * 1.5;
-  }
-  return { lines, widths, lh, textW, pad, spacing, arc, w: w + pad * 2, h: h + pad * 2 };
-}
-
-function drawText(ctx, l) {
-  const t = layoutText(l);
-  const { w, h, pad } = t;
-  const xOf = (i) => (l.align === 'left' ? -t.textW / 2 : l.align === 'right' ? t.textW / 2 - t.widths[i] : -t.widths[i] / 2);
-  const yOf = (i) => (i - (t.lines.length - 1) / 2) * t.lh;
-  if (l.box?.on) {
-    ctx.fillStyle = l.box.color;
-    const r = (l.box.radius / 100) * (t.lh / 2 + pad);
-    if (l.box.perLine && !t.arc) {
-      t.lines.forEach((line, i) => {
-        if (!line.trim()) return;
-        ctx.beginPath();
-        ctx.roundRect(xOf(i) - pad, yOf(i) - t.lh / 2 - pad * 0.4, t.widths[i] + pad * 2, t.lh + pad * 0.8, r);
-        ctx.fill();
-      });
-    } else {
-      ctx.beginPath();
-      ctx.roundRect(-w / 2, -h / 2, w, h, r);
-      ctx.fill();
-    }
-    if (l.box.knockout) ctx.globalCompositeOperation = 'destination-out';
-  }
-  ctx.font = fontOf(l, l.size);
-  ctx.fillStyle = l.color;
-  ctx.textBaseline = 'middle';
-  ctx.textAlign = 'left';
-  const each = (line, fn) => {
-    let x = 0;
-    for (const ch of line) {
-      const cw = ctx.measureText(ch).width;
-      fn(ch, x, cw);
-      x += cw + t.spacing;
-    }
-  };
-  if (t.arc) {
-    const { r, total } = t.arc;
-    const up = l.curve > 0;
-    const cy = up ? -h / 2 + pad + l.size * 0.75 + r : h / 2 - pad - l.size * 0.75 - r;
-    each(t.lines.join(' '), (ch, x, cw) => {
-      const a = (x + cw / 2 - total / 2) / r;
-      ctx.save();
-      ctx.translate(Math.sin(a) * r, up ? cy - Math.cos(a) * r : cy + Math.cos(a) * r);
-      ctx.rotate(up ? a : -a);
-      ctx.fillText(ch, -cw / 2, 0);
-      ctx.restore();
-    });
-  } else {
-    t.lines.forEach((line, i) => {
-      if (!t.spacing) ctx.fillText(line, xOf(i), yOf(i));
-      else each(line, (ch, x) => ctx.fillText(ch, xOf(i) + x, yOf(i)));
-    });
-  }
-  ctx.globalCompositeOperation = 'source-over';
-}
-
-/* --------------------------------------------------------------- shapes */
-export const SHAPES = ['rect', 'ellipse', 'triangle', 'star', 'badge', 'heart', 'line', 'arrow', 'bubble'];
-
-function shapePath(l, w, h) {
-  const p = new Path2D();
-  const x = -w / 2;
-  const y = -h / 2;
-  const poly = (pts) => {
-    pts.forEach(([a, b], i) => (i ? p.lineTo(a, b) : p.moveTo(a, b)));
-    p.closePath();
-  };
-  const spikes = (n, inner) =>
-    poly(Array.from({ length: n * 2 }, (_, i) => {
-      const a = (Math.PI / n) * i - Math.PI / 2;
-      const r = i % 2 ? inner : 1;
-      return [(Math.cos(a) * r * w) / 2, (Math.sin(a) * r * h) / 2];
-    }));
-  switch (l.shape) {
-    case 'ellipse': p.ellipse(0, 0, w / 2, h / 2, 0, 0, Math.PI * 2); break;
-    case 'triangle': poly([[0, y], [w / 2, h / 2], [x, h / 2]]); break;
-    case 'star': spikes(5, 0.45); break;
-    case 'badge': spikes(18, 0.86); break;
-    case 'heart':
-      p.moveTo(0, h / 2);
-      p.bezierCurveTo(x * 1.5, 0, x * 0.9, y * 1.35, 0, y * 0.45);
-      p.bezierCurveTo(-x * 0.9, y * 1.35, -x * 1.5, 0, 0, h / 2);
-      p.closePath();
-      break;
-    case 'arrow': {
-      const head = Math.min(w * 0.45, h);
-      poly([[x, -h / 6], [w / 2 - head, -h / 6], [w / 2 - head, y], [w / 2, 0], [w / 2 - head, h / 2], [w / 2 - head, h / 6], [x, h / 6]]);
-      break;
-    }
-    case 'bubble': {
-      const b = h * 0.8;
-      p.roundRect(x, y, w, b, Math.min(w, b) * 0.22);
-      p.moveTo(x + w * 0.2, y + b - 1);
-      p.lineTo(x + w * 0.18, h / 2);
-      p.lineTo(x + w * 0.42, y + b - 1);
-      p.closePath();
-      break;
-    }
-    default: p.roundRect(x, y, w, h, l.shape === 'line' ? h / 2 : ((l.radius || 0) / 100) * (Math.min(w, h) / 2));
-  }
-  return p;
-}
-
-function drawShape(ctx, l) {
-  const inset = l.strokeW || 0;
-  const path = shapePath(l, Math.max(1, l.w - inset), Math.max(1, l.h - inset));
-  if (l.fillOn !== false) {
-    ctx.fillStyle = l.fill;
-    ctx.fill(path);
-  }
-  if (inset) {
-    ctx.strokeStyle = l.stroke;
-    ctx.lineWidth = inset;
-    ctx.lineJoin = 'round';
-    ctx.stroke(path);
   }
 }
 

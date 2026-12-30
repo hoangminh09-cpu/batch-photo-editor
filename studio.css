@@ -3,6 +3,11 @@ body { display: flex; flex-direction: column; height: 100dvh; padding-top: var(-
 body[data-view='home'] .editor, body[data-view='home'] .editor-only,
 body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: none; }
 
+/* On top of Batch */
+.photo-nav { display: none; align-items: center; margin: 0 6px; }
+.in-batch .photo-nav { display: flex; }
+#photoCount { min-width: 52px; text-align: center; font-size: var(--text-sm); font-weight: 600; font-variant-numeric: tabular-nums; }
+
 /* ---------------------------------------------------------------- home */
 .home { flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-anchor: none; /* toggleTools() in main.js scrolls itself */ padding: 28px calc(24px + var(--safe-right)) calc(60px + var(--safe-bottom)) calc(24px + var(--safe-left)); }
 .home-inner { max-width: 1160px; margin: 0 auto; }
@@ -145,6 +150,8 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
   #btnExport { width: 44px; padding: 0; margin-left: 4px; }
   .rail button { font-stretch: 80%; }
   #btnExport span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .in-batch #btnExport, .in-batch #photoCount { display: none; } /* the arrow at the left does the same */
+  .photo-nav { margin: 0; }
 }
 @media (max-width: 899px) and (orientation: landscape) {
   .editor { grid-template-columns: minmax(0, 1fr) 320px; grid-template-rows: minmax(0, 1fr) auto; }

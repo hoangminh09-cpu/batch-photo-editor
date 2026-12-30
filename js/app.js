@@ -9,7 +9,7 @@ import {
   ignoresCropped,
 } from './imageproc.js';
 import { backdropsPanel, makeBackdrops, recentBackdrop, rememberBackdrop } from './backdrops.js';
-import { editorBackground, layOut, lookOf, wholeAdjusted } from './look.js';
+import { editorBackground, isPlaced, isWhole, layOut, lookOf, unplace, wholeAdjusted } from './look.js';
 import { backgroundControls, bindControls, lookGroups, makeControls } from './look-controls.js';
 import { renderItem } from './render-item.js';
 import { handoff } from './handoff.js';
@@ -119,13 +119,13 @@ function currentColorHex(bg) {
 
 function layerIcon(layer) {
   if (layer.type === 'text') return 'text';
-  if (layer.type === 'image') return 'image';
+  if (['image', 'photo'].includes(layer.type)) return 'image';
   return 'shapes';
 }
 
 function layerTypeName(layer) {
   if (layer.type === 'text') return 'text';
-  if (layer.type === 'image') return 'image';
+  if (['image', 'photo'].includes(layer.type)) return 'image';
   return layer.shape || 'shape';
 }
 
@@ -519,8 +519,9 @@ function deleteSelected() {
 function openMoreMenu(anchor) {
   const n = store.selection.size;
   const run = (action) => () => handleSelectionAction(action);
-  const enhanced = store.selectedItems.some((i) => i.enhance?.state === 'done');
+  const enhanced = store.selectedItems.some((i) => i.enhance?.from);
   openMenu(anchor, [
+    ...(n === 1 ? [{ label: 'Edit in photo editor', icon: 'edit', disabled: store.firstSelected.status !== 'ready', action: run('open') }, { sep: true }] : []),
     { label: 'Copy look', icon: 'copy', action: run('copy') },
     { label: 'Paste look', icon: 'paste', disabled: !store.clipboard, action: run('paste') },
     { sep: true },
@@ -571,6 +572,9 @@ function handleSelectionAction(action, btn) {
       break;
     case 'more':
       openMoreMenu(btn);
+      break;
+    case 'open':
+      editInPlace(first.id);
       break;
     case 'export':
       openExportModal({ selected: true });
@@ -715,6 +719,7 @@ async function refreshStage() {
 
 /** Android back button. */
 function goBack() {
+  if (inPlace) return inPlace.frame.contentWindow.__studio?.goBack() ?? true;
   if (editingCutout()) {
     cutoutEditor.cancelTool();
     return true;
@@ -848,6 +853,7 @@ function buildInspector() {
         <div class="insp-title">${escapeHtml(title)}</div>
         <div class="insp-sub">${count > 1 ? 'Edits go to every selected photo' : 'Changes save automatically'}</div>
       </div>
+      ${count === 1 && item.status === 'ready' ? `<button class="btn sm" data-insp="photo-editor" title="Drag, crop, retouch, templates and more">${svgIcon('edit', 14)} Photo editor</button>` : ''}
       <button class="icon-btn only-narrow" data-insp="close-inspector" title="Close panel">${svgIcon('close', 18)}</button>
     </div>
     <div class="insp-tabs" role="tablist">
@@ -886,7 +892,9 @@ const lookPath = (path) => path.replace('L.', '').replace('D.bg', 'background').
 /** What the panel shows: the look of the first selected photo. */
 function shownLook() {
   const item = store.firstSelected;
-  return item && { L: { fx: lookOf(item), opacity: item.doc.opacity ?? 100, blend: item.doc.blend || 'normal' }, D: { bg: editorBackground(item.doc.background) }, W: item.doc.adjust };
+  const fx = item && lookOf(item);
+  if (fx) fx.match = !!(fx.match || fx.gain);
+  return item && { L: { fx, opacity: item.doc.opacity ?? 100, blend: item.doc.blend || 'normal' }, D: { bg: editorBackground(item.doc.background) }, W: item.doc.adjust };
 }
 const lookPage = {
   open: new Set(['Adjust', 'Whole picture']),
@@ -958,6 +966,7 @@ function layoutTabHtml(item, doc) {
   const pl = doc.placement || { type: 'center', insetPct: 4, mode: 'fit', rotation: 0, flipH: false };
   const os = doc.outputSize || { type: 'original' };
   const isCenter = pl.type !== 'original';
+  const placed = isPlaced(doc);
   const dims = item.sourceDims || { width: 1080, height: 1080 };
   const inset = pl.insetPct ?? 4;
   const ignore = ignoresCropped(pl);
@@ -993,9 +1002,10 @@ function layoutTabHtml(item, doc) {
     <div class="panel-section">
       <div class="panel-title">${svgIcon('layout', 14)} Placement</div>
       <div class="seg" style="margin-bottom:10px">
-        <button data-insp="placement-center" class="${isCenter ? 'active' : ''}">Center</button>
-        <button data-insp="placement-original" class="${!isCenter ? 'active' : ''}">Original</button>
+        <button data-insp="placement-center" class="${isCenter && !placed ? 'active' : ''}">Center</button>
+        <button data-insp="placement-original" class="${!isCenter && !placed ? 'active' : ''}">Original</button>
       </div>
+      ${placed ? '<p class="hint" style="margin:0 0 10px">Placed by hand in the photo editor. Choose Center or Original, or change the padding, to line it up again.</p>' : ''}
       <div class="slider-row">
         <div class="field-label"><span>Padding</span><span class="val" id="plInsetVal">${inset}%</span></div>
         <input type="range" id="plInset" min="0" max="30" step="0.5" value="${inset}" ${isCenter ? '' : 'disabled'}>
@@ -1060,6 +1070,7 @@ function bindLayoutTab(body) {
     (v) =>
       store.updateSelectedDocs(
         (doc) => {
+          unplace(doc);
           doc.placement = { ...(doc.placement || {}), insetPct: v };
         },
         { history: false },
@@ -1111,7 +1122,7 @@ function adjustTabHtml(item) {
 
 /* ------------------------------------------------ Shadow tab */
 function shadowTabHtml(item) {
-  const uncut = item.doc.background?.type === 'original' || (item.status === 'ready' && !item.cutoutBlobId);
+  const uncut = !item.doc.photo?.shadow && (isWhole(item.doc) || (item.status === 'ready' && !item.cutoutBlobId));
   return `<div class="panel-section">
       <div class="panel-title">${svgIcon('shadow', 14)} Shadow</div>
       ${uncut ? '<p class="hint" style="margin:0 0 10px">This photo keeps its own background, so it gets no shadow.</p>' : ''}
@@ -1129,8 +1140,8 @@ function layersTabHtml(item, doc) {
     .map(
       (l) => `<div class="layer-item ${active && active.id === l.id ? 'active' : ''}" data-layer-id="${l.id}" title="Click to select this layer">
         <span class="licon">${svgIcon(layerIcon(l), 14)}</span>
-        <span class="lname">${escapeHtml(l.name || layerTypeName(l))}</span>
-        <span class="ltype">${escapeHtml(layerTypeName(l))}</span>
+        <span class="lname">${escapeHtml((l.design && l.type === 'text' && l.text.split('\n')[0]) || l.name || layerTypeName(l))}</span>
+        <span class="ltype">${escapeHtml(l.below ? 'behind' : layerTypeName(l))}</span>
       </div>`,
     )
     .join('');
@@ -1160,13 +1171,20 @@ function activeLayerHtml(layer) {
   const x = layer.x ?? 0.5;
   const y = layer.y ?? 0.5;
   const rot = layer.rot || 0;
-  const op = layer.opacity ?? 1;
+  const op = layer.design ? layer.opacity / 100 : layer.opacity ?? 1;
   const slider = (id, label, min, max, step, val, fmt, extra = '') => `<div class="slider-row">
       <div class="field-label"><span>${label}</span><span class="val" id="${id}Val">${fmt(val)}</span></div>
       <input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${val}" ${extra}>
     </div>`;
   let specific = '';
-  if (layer.type === 'text') {
+  if (layer.design) {
+    // Made in the photo editor, which has the rest of its settings.
+    if (layer.type === 'text') {
+      specific = `<div class="field"><label>Text</label><textarea class="input" id="lyText" rows="2" spellcheck="false">${escapeHtml(layer.text ?? '')}</textarea></div>
+        <div class="field"><label>Colour</label><div class="input-row"><input type="color" id="lyColor" class="color-input" value="${layer.color}"></div></div>`;
+    } else if (layer.type === 'shape') specific = `<div class="field"><label>Fill colour</label><div class="input-row"><input type="color" id="lyFill" class="color-input" value="${layer.fill}"></div></div>`;
+    specific += `<button class="btn sm" data-insp="photo-editor">${svgIcon('edit', 14)} More in the photo editor</button>`;
+  } else if (layer.type === 'text') {
     const fonts = ['Inter', 'Georgia', 'Arial', 'Impact', 'Courier New', 'Times New Roman'];
     const align = layer.align || 'center';
     specific = `<div class="field"><label>Text</label><textarea class="input" id="lyText" rows="2" spellcheck="false">${escapeHtml(layer.text ?? '')}</textarea></div>
@@ -1244,7 +1262,7 @@ function bindLayersTab(body) {
   bindActiveRange(body, 'lyX', (v) => store.updateActiveLayer({ x: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
   bindActiveRange(body, 'lyY', (v) => store.updateActiveLayer({ y: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
   bindActiveRange(body, 'lyRot', (v) => store.updateActiveLayer({ rot: v }, { history: false }), (v) => `${v}°`);
-  bindActiveRange(body, 'lyOpacity', (v) => store.updateActiveLayer({ opacity: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindActiveRange(body, 'lyOpacity', (v) => store.updateActiveLayer({ opacity: store.activeLayer.design ? v * 100 : v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
 
   bindActiveColor(body, 'lyColor', (v) => store.updateActiveLayer({ color: v }, { history: false }));
   bindActiveColor(body, 'lyFill', (v) => store.updateActiveLayer({ fill: v }, { history: false }));
@@ -1312,6 +1330,9 @@ async function handleInspAction(action, btn) {
       return;
     case 'close-inspector':
       closeEditor();
+      return;
+    case 'photo-editor':
+      editInPlace(item.id);
       return;
     case 'bg-original':
       if (!needSel()) return;
@@ -1737,6 +1758,7 @@ function renderFocusOverlay() {
       <div class="modal-head">
         <h2>Quick look</h2>
         <button class="btn sm" id="fkBefore" aria-pressed="false">Show without Enhance</button>
+        <button class="btn sm" id="fkEdit">${svgIcon('edit', 14)} Edit</button>
         <button class="icon-btn sm" id="fkClose" title="Close (Esc)">${svgIcon('close', 16)}</button>
       </div>
       <div class="modal-body">
@@ -1755,6 +1777,7 @@ function renderFocusOverlay() {
     },
   );
   overlay.querySelector('#fkClose').onclick = () => closeOverlay();
+  overlay.querySelector('#fkEdit').onclick = () => editInPlace(focusedItemId);
   overlay.querySelector('#fkBefore').onclick = () => {
     focusBefore = !focusBefore;
     drawFocus();
@@ -1779,6 +1802,7 @@ async function drawFocus() {
   button.classList.toggle('hidden', !from);
   button.classList.toggle('active-soft', focusBefore);
   button.ariaPressed = focusBefore;
+  overlay.querySelector('#fkEdit').disabled = item.status !== 'ready';
   let shown;
   try {
     shown = await renderItem(focusBefore && from ? { ...item, ...from } : item, store.getBlob, { maxDim: 1000 });
@@ -2178,6 +2202,99 @@ function enhanceOne(id) {
   );
 }
 
+/* ------------------------------------------------ The photo editor, on top of the batch */
+let inPlace = null; // { frame }
+const canEdit = () => store.allItemsInOrder().filter((i) => i.status === 'ready');
+
+/**
+ * Opens a photo in the full photo editor. It runs in a frame, so that the batch stays as it is
+ * underneath, with its undo steps and the cut-outs that are still being made.
+ */
+function editInPlace(id) {
+  if (inPlace || store.project?.items[id]?.status !== 'ready') return;
+  closeOverlay();
+  closeMenu();
+  store.holdEnhance(true); // both would need memory
+  const frame = document.createElement('iframe');
+  frame.className = 'editor-frame';
+  frame.title = 'Photo editor';
+  frame.src = `./index.html?item=${encodeURIComponent(id)}`;
+  inPlace = { frame };
+  $('app').inert = true;
+  $('app').after(frame);
+  addEventListener('resize', passInsets);
+  $('busy').querySelector('span').textContent = 'Opening…';
+  $('busy').classList.remove('hidden');
+  inPlace.timer = setTimeout(() => {
+    closeInPlace();
+    toast('The photo editor could not be loaded. Check your connection and try again.', 'danger', 5000);
+  }, 30000);
+}
+
+/** Frames do not know about notches and home bars. */
+function passInsets() {
+  const root = inPlace?.frame.contentDocument?.documentElement;
+  if (!root) return;
+  const probe = document.createElement('i');
+  probe.style.cssText = 'position:fixed;visibility:hidden;padding:var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left)';
+  document.body.append(probe);
+  const { paddingTop, paddingRight, paddingBottom, paddingLeft } = getComputedStyle(probe);
+  for (const [side, v] of Object.entries({ top: paddingTop, right: paddingRight, bottom: paddingBottom, left: paddingLeft })) root.style.setProperty(`--safe-area-inset-${side}`, v);
+  probe.remove();
+}
+
+function closeInPlace(last) {
+  if (!inPlace) return;
+  clearTimeout(inPlace.timer);
+  removeEventListener('resize', passInsets);
+  leave(inPlace.frame);
+  inPlace = null;
+  $('app').inert = false;
+  $('busy').classList.add('hidden');
+  store.holdEnhance(false);
+  // The photo edited last is selected, ready for "Apply to all".
+  if (store.project?.items[last]) {
+    if (!store.selection.has(last)) store.selectItem(last);
+    const tile = tileEls.get(last);
+    tile?.scrollIntoView({ block: 'nearest' });
+    tile?.focus({ preventScroll: true });
+  }
+}
+
+/** What the photo editor needs from the batch, see studio/in-batch.js. Its objects end with its frame, so everything is copied. */
+window.__batchHost = {
+  get native() {
+    return native;
+  },
+  item: (id) => store.project.items[id],
+  getBlob: (id) => store.getBlob(id),
+  addImage: (blob) => store.keepBlob(new Blob([blob], { type: blob.type })),
+  save(id, patch, step) {
+    const kept = store.saveEdit(id, patch, step);
+    if (document.hidden) store.flush();
+    return kept;
+  },
+  left: (step) => store.endEdit(step),
+  place(id) {
+    const ids = canEdit().map((i) => i.id);
+    const at = ids.indexOf(id);
+    return { at: at + 1, total: ids.length, before: ids[at - 1], after: ids[at + 1] };
+  },
+  ready() {
+    clearTimeout(inPlace?.timer);
+    $('busy').classList.add('hidden');
+    passInsets();
+    inPlace?.frame.classList.add('ready');
+    inPlace?.frame.focus();
+  },
+  close: closeInPlace,
+  /** The photo could not be opened. Said here, as messages of the frame end with it. */
+  failed() {
+    closeInPlace();
+    toast('This photo could not be opened in the photo editor.', 'danger', 5000);
+  },
+};
+
 async function removeEnhancement(ids) {
   const n = await store.revertEnhance(ids);
   if (n) toast(`Removed the enhancement from ${photos(n)}${undoHint}`, 'success', 2600);
@@ -2233,12 +2350,13 @@ function openTileMenu(anchor, id) {
   const item = store.project?.items[id];
   if (!item) return;
   openMenu(anchor, [
+    { label: 'Edit in photo editor', icon: 'edit', disabled: item.status !== 'ready', action: () => editInPlace(id) },
     { label: 'Fix cut-out', icon: 'brush', disabled: item.status !== 'ready', action: () => fixCutout(id) },
     { label: 'Enhance', icon: 'star', disabled: item.status !== 'ready', action: () => enhanceOne(id) },
-    ...(item.enhance?.state === 'done' ? [{ label: 'Remove enhancement', icon: 'image', action: () => removeEnhancement([id]) }] : []),
+    ...(item.enhance?.from ? [{ label: 'Remove enhancement', icon: 'image', action: () => removeEnhancement([id]) }] : []),
     { label: 'Quick look', icon: 'expand', action: () => openFocusModal(id) },
     {
-      label: 'Open copy in photo editor',
+      label: 'Copy to your designs',
       icon: 'image',
       disabled: item.status !== 'ready',
       action: async () => {
@@ -2416,6 +2534,7 @@ function bindEvents() {
   // Back from another page with this one kept as it was.
   window.addEventListener('pageshow', (e) => e.persisted && store.holdEnhance(false));
   store.addEventListener('removed', async () => {
+    closeInPlace();
     closeEditor();
     closeOverlay();
     await store.loadProjects();

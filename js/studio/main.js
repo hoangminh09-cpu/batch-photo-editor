@@ -1,14 +1,15 @@
 /** Start page: home screen, opening designs, and the top bar. */
-import { deepClone, timeAgo, uid, rgbaToHex } from '../util.js';
+import { deepClone, timeAgo, uid } from '../util.js';
 import { isTouch, native, setupPlatform, showInstallHint } from '../platform.js';
 import { db as batchDb } from '../db.js';
-import { blobToCanvas, drawBackground, preload, storeImage } from './render.js';
-import { newDoc, photoLayer, shapeLayer, textLayer } from './model.js';
+import { host } from '../host.js';
+import { blobToCanvas, storeImage } from './render.js';
+import { newDoc, photoLayer } from './model.js';
 import { SIZES } from '../sizes.js';
 import { firstDownload } from '../matte.js';
-import { colorPass, copyCanvas, makeCanvas } from './fx.js';
-import { matchGain } from '../draw.js';
-import { editorBackground, layOut, lookOf, wholeAdjusted } from '../look.js';
+import { copyCanvas } from './fx.js';
+import { isWhole, layOut } from '../look.js';
+import { leavePhoto, openId, openPhoto, prepare, savePhoto, toDesign } from './in-batch.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
 import { bindPanels, connectDialog, loadBrand, loadTemplates, makeScenes, renderPanel, setTab, syncPanel, ui } from './panels.js';
@@ -16,7 +17,7 @@ import { cancelTool, toolOpen } from './tools.js';
 import { $, askConfirm, askText, busy, closeModal, esc, icon, modalOpen, openModal, pickFiles, toast } from './ui.js';
 import { closeMenu, openMenu } from '../menu.js';
 
-const { ed } = E;
+const { ed, storePhoto } = E;
 
 /* --------------------------------------------------------------- tools */
 /** The first six always show on the home screen, the rest slide open below them after All tools. */
@@ -284,85 +285,102 @@ function designMenu(anchor, id) {
   ]);
 }
 
-/* ---------------------------------------------------- hand-over from Batch */
+/* ---------------------------------------------------------- photos of Batch */
+/** Opens a copy of a batch photo as a design of its own. */
 async function openFromBatch(projectId, itemId) {
   const rec = await batchDb.getProject(projectId);
   const item = rec?.state.items[itemId];
   if (!item) throw new Error('That batch photo no longer exists');
   const src = await blobToCanvas(await batchDb.getBlob(item.sourceBlobId));
-  const d = item.doc;
-  const cut = item.cutoutBlobId && d.background?.type !== 'original' ? await blobToCanvas(await batchDb.getBlob(item.cutoutBlobId)) : null;
-  const image = async (id) => {
-    const blob = await batchDb.getBlob(id);
-    return blob && E.importImage(new File([blob], 'Image', { type: blob.type }));
-  };
-  const at = layOut(item, item.sourceDims || src, cut);
+  const cutBlob = item.cutoutBlobId && !isWhole(item.doc) && (await batchDb.getBlob(item.cutoutBlobId));
+  const cut = cutBlob ? await blobToCanvas(cutBlob) : null;
   // A picture in the photo's own size takes the size photos have here.
-  const z = Math.min(d.outputSize?.type === 'custom' ? 1 : src.width / (item.sourceDims || src).width, 4096 / Math.max(at.w, at.h));
-  const doc = newDoc(item.name, at.w * z, at.h * z, editorBackground(d.background));
+  const size = item.sourceDims || src;
+  const at = layOut(item, size, cut);
+  const z = Math.min(item.doc.outputSize?.type === 'custom' ? 1 : src.width / size.width, 4096 / Math.max(at.w, at.h));
+  const design = toDesign(item, size, cut, z);
+  const { doc } = design;
+  const copies = new Map([[item.sourceBlobId, storePhoto(src)]]);
+  if (cut) copies.set(item.cutoutBlobId, storeImage(copyCanvas(cut, src.width, src.height)));
+  const copy = async (id, mask) => {
+    if (!id) return null;
+    if (!copies.has(id)) copies.set(id, batchDb.getBlob(id).then((blob) => blob && blobToCanvas(blob).then(mask ? storeImage : storePhoto)));
+    return copies.get(id);
+  };
   if (doc.bg.type === 'image') {
-    const img = await image(doc.bg.blobId);
-    if (img) doc.bg.blobId = img.id;
-    else doc.bg = { type: 'transparent' };
+    doc.bg.blobId = await copy(doc.bg.blobId);
+    if (!doc.bg.blobId) doc.bg = { type: 'transparent' };
   }
-  const { x, y, w, h, rot, flipH } = at.layer;
-  const l = Object.assign(photoLayer(doc, await E.storePhoto(src), src.width, src.height, item.name), {
-    x: x * z, y: y * z, w: w * z, h: h * z, rot, flipH, opacity: d.opacity ?? 100, blend: d.blend || 'normal',
-  });
-  if (cut) {
-    l.maskId = await storeImage(copyCanvas(cut, src.width, src.height));
-    l.crop = { x: at.box.x / cut.width, y: at.box.y / cut.height, w: at.box.w / cut.width, h: at.box.h / cut.height };
-  }
-  const { match, ...fx } = lookOf(item, at.layer);
-  if (!cut) fx.shadow.type = 'none'; // as in Batch
-  l.fx = fx;
-  doc.layers.push(l);
-  if (match && d.background?.type !== 'original') {
-    await preload(doc);
-    const c = makeCanvas(64, 64);
-    drawBackground(c.getContext('2d'), doc, 64 / Math.max(doc.w, doc.h));
-    fx.gain = matchGain(c);
-  }
-  for (const o of d.layers || []) {
-    const at = { x: o.x * doc.w, y: o.y * doc.h, rot: o.rot || 0, opacity: (o.opacity ?? 1) * 100 };
-    if (o.type === 'text') {
-      const t = textLayer(doc, { text: o.text, font: o.font, size: o.size * doc.h, color: o.color, bold: o.bold, italic: o.italic, align: o.align, spacing: o.letterSpacing || 0, lineHeight: o.lineHeight });
-      // Batch anchors text at its aligned edge, the Studio at its centre.
-      at.x += o.align === 'left' ? t.w / 2 : o.align === 'right' ? -t.w / 2 : 0;
-      doc.layers.push(Object.assign(t, at));
-    } else if (o.type === 'shape') {
-      const s = { rectangle: 'rect' }[o.shape] || o.shape;
-      const side = Math.min(o.w * doc.w, o.h * doc.h);
-      doc.layers.push(shapeLayer(doc, s, { ...at, fill: o.fill, w: s === 'star' ? side : o.w * doc.w, h: s === 'star' ? side : o.h * doc.h, radius: (o.radius || 0) * 200 }));
-    } else if (o.type === 'image') {
-      const img = await image(o.blobId);
-      if (img) doc.layers.push({ ...photoLayer(doc, img.id, img.canvas.width, img.canvas.height, 'Image'), ...at, w: o.w * doc.w, h: (o.w * doc.w) / (o.aspect || 1), sticker: true });
-    }
-  }
-  if (wholeAdjusted(d)) {
-    // Older batches can change the whole picture. Here that is one layer each.
-    const { blur = 0, light: _, ...adjust } = d.adjust;
-    const add = (a = {}) => ({ ...a, ...Object.fromEntries(Object.entries(adjust).map(([k, v]) => [k, Math.max(-100, Math.min(100, (a[k] || 0) + v))])) });
-    for (const o of doc.layers) {
-      o.fx.adjust = add(o.fx.adjust);
-      if (blur) o.fx.blur.amount = Math.min(100, Math.round((blur * z * 100) / (Math.min(o.w, o.h) * 0.08))); // see paintLayer()
-    }
-    if (doc.bg.type === 'image') {
-      doc.bg.adjust = add(doc.bg.adjust);
-      if (blur) doc.bg.blur = Math.min(100, Math.round((blur * z * 200) / (Math.min(doc.w, doc.h) * 0.12))); // see paintBackdrop()
-    }
-    for (const k of ['color', 'from', 'to']) if (doc.bg[k]) doc.bg[k] = adjustColor(doc.bg[k], adjust);
-  }
-  await showEditor(doc, { isNew: true });
+  for (const l of doc.layers) if (l.type === 'photo') Object.assign(l, { srcId: await copy(l.srcId), maskId: await copy(l.maskId, true) });
+  doc.layers = doc.layers.filter((l) => l.type !== 'photo' || l.srcId);
+  await showEditor(await prepare(design), { isNew: true });
 }
 
-function adjustColor(hex, adjust) {
-  const c = makeCanvas(1, 1);
-  const ctx = c.getContext('2d');
-  ctx.fillStyle = hex;
-  ctx.fillRect(0, 0, 1, 1);
-  colorPass(c, adjust);
-  return rgbaToHex(ctx.getImageData(0, 0, 1, 1).data);
+/** Saves the last changes to the batch. Resolves to false if that fails and the user wants to stay. */
+async function saveChanges() {
+  document.activeElement?.blur?.(); // takes over a name or number that is being typed
+  await busy('Saving…', () => E.flush());
+  return $('saveState').textContent !== 'Not saved' || askConfirm('Leave without saving?', 'The last changes to this photo could not be saved and would be lost.', 'Leave');
+}
+
+/** On top of Batch: opens a photo of the batch in place. Edits go back into it. */
+async function openInBatch(id) {
+  const tab = ed.doc ? ui.tab : 'edit';
+  const opened = await busy('Opening…', async () => {
+    leavePhoto();
+    const doc = await openPhoto(id);
+    document.body.dataset.view = 'editor';
+    $('docName').value = doc.name;
+    ui.scenes = [];
+    await E.openDoc(doc);
+    ed.sel = doc.layers.find((l) => l.id === 'photo' && !l.hidden)?.id || null;
+    E.draw();
+    setTab(tab);
+    $('saveState').textContent = 'Saved';
+    return true;
+  });
+  if (opened) showPlace();
+  return opened;
+}
+
+/** Previous and next photo. */
+function showPlace() {
+  const { at, total, before, after } = host.place(openId());
+  $('photoCount').textContent = `${at} / ${total}`;
+  $('btnPrev').disabled = !before;
+  $('btnNext').disabled = !after;
+  $('btnPrev').onclick = () => step(before);
+  $('btnNext').onclick = () => step(after);
+}
+let stepping = false;
+async function step(id) {
+  if (!id || stepping || toolOpen() || modalOpen()) return;
+  stepping = true;
+  if ((await saveChanges()) && !(await openInBatch(id))) host.failed();
+  stepping = false;
+}
+
+async function backToBatch() {
+  if (stepping) return;
+  stepping = true;
+  const last = openId();
+  if (await saveChanges()) {
+    leavePhoto();
+    host.close(last);
+  }
+  stepping = false;
+}
+
+function bindInBatch() {
+  document.body.classList.add('in-batch');
+  E.saveWith(savePhoto);
+  $('btnHome').innerHTML = icon('arrowLeft', 20);
+  Object.assign($('btnHome'), { title: 'Back to batch', ariaLabel: 'Back to batch', onclick: backToBatch });
+  $('btnExport').innerHTML = '<span>Back to batch</span>';
+  Object.assign($('btnExport'), { title: 'Back to batch', onclick: backToBatch });
+  $('docName').ariaLabel = 'Photo name';
+  $('btnPrev').innerHTML = icon('chevronLeft', 18);
+  $('btnNext').innerHTML = icon('chevronRight', 18);
 }
 
 /* --------------------------------------------------------------- events */
@@ -371,6 +389,7 @@ function goBack() {
   if (closeMenu()) return true;
   if (toolOpen()) cancelTool();
   else if (modalOpen()) closeModal();
+  else if (host) backToBatch();
   else if (ed.doc) showHome();
   else return false;
   return true;
@@ -465,7 +484,7 @@ function bind() {
   });
   document.addEventListener('visibilitychange', () => document.hidden && E.flush());
   addEventListener('pagehide', () => E.flush());
-  native?.onBack(goBack);
+  if (!host) native?.onBack(goBack); // Batch passes it on
 }
 
 async function init() {
@@ -474,7 +493,11 @@ async function init() {
   bindPanels();
   await Promise.all([loadBrand(), loadTemplates()]);
   const q = new URLSearchParams(location.search);
-  if (q.has('batch')) {
+  if (host) {
+    bindInBatch();
+    if (!(await openInBatch(q.get('item')))) return host.failed();
+    host.ready();
+  } else if (q.has('batch')) {
     const ok = await busy('Opening from Batch…', async () => {
       await openFromBatch(q.get('batch'), q.get('item'));
       return true;
@@ -491,4 +514,4 @@ init().catch((e) => {
 });
 
 /** For automated tests. */
-window.__studio = { ed, E, ui, start, setTab, showHome, goBack };
+window.__studio = { ed, E, ui, start, setTab, showHome, goBack, step, backToBatch };

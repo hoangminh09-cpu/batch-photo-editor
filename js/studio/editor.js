@@ -7,10 +7,13 @@ import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
 import { sdb } from './db.js';
 import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, isOpaque, makeCanvas } from './fx.js';
-import { applyTemplate, fitText, mainSubject, photoLayer, resizeDoc, scaleLayer } from './model.js';
+import { host } from '../host.js';
+import { fitText, layoutText } from '../layers.js';
+import { applyTemplate, mainSubject, photoLayer, resizeDoc, scaleLayer } from './model.js';
 import {
-  blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, layerBitmap, layoutText, loadImage, photoCanvas, preload, renderDoc, storeImage,
+  MAX_SIDE, blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, imageBlob, layerBitmap, loadImage, photoCanvas, preload, renderDoc, storeFile, storeImage, storeRetouched,
 } from './render.js';
+import { madeFrom } from './in-batch.js';
 import { aiEnhance, cropTool, editCutout, retouch } from './tools.js';
 import { $, busy, closeModal, esc, openModal, toast } from './ui.js';
 
@@ -79,12 +82,21 @@ export async function closeDoc() {
   dropCaches();
 }
 
+let saveElsewhere = null;
+/** On top of Batch, designs are not stored here: fn(doc) saves them. */
+export const saveWith = (fn) => (saveElsewhere = fn);
+
 async function persist() {
   const { doc } = ed;
   if (!doc) return;
   const state = $('saveState');
   state.textContent = 'Saving…';
   try {
+    if (saveElsewhere) {
+      await saveElsewhere(doc);
+      if (!pending) state.textContent = 'Saved';
+      return;
+    }
     if (!ed.playing) paint();
     const f = Math.min(1, 360 / Math.max(canvas.width, canvas.height));
     const c = copyCanvas(canvas, canvas.width * f, canvas.height * f);
@@ -95,7 +107,8 @@ async function persist() {
   } catch (e) {
     console.warn(e);
     state.textContent = 'Not saved';
-    toast('This design could not be saved on this device. Export it before leaving.', 'danger', 6000);
+    if (saveElsewhere) pending = true; // tried again with the next change, or on leaving
+    toast(e?.gone ? e.message : saveElsewhere ? 'The last changes could not be saved. This device may be full.' : 'This design could not be saved on this device. Export it before leaving.', 'danger', 6000);
   }
 }
 const later = debounce(() => pending && flush(), 900);
@@ -105,10 +118,14 @@ function save() {
   $('saveState').textContent = 'Saving…';
   later();
 }
-export async function flush() {
-  if (!pending) return;
-  pending = false;
-  await persist();
+let saving = Promise.resolve();
+/** Saves now. One save at a time, so that an earlier one cannot finish last. */
+export function flush() {
+  if (pending) {
+    pending = false;
+    saving = saving.then(persist);
+  }
+  return saving;
 }
 
 /* --------------------------------------------------------------- stage */
@@ -498,6 +515,12 @@ export function alignTo(l, where) {
 
 export const storePhoto = (c) => (isOpaque(c) ? storeImage(c, 'image/jpeg') : storeImage(c));
 
+/** Notes how a photo was made from another one, for Batch. */
+function made(id, from, how) {
+  madeFrom.set(id, { from, how });
+  return id;
+}
+
 /** Reads an image file; resolves to { id, canvas, name }. */
 export async function importImage(file) {
   let c;
@@ -506,7 +529,8 @@ export async function importImage(file) {
   } catch {
     throw new Error(`“${file.name || 'This file'}” is not an image this browser can open`);
   }
-  return { id: await storePhoto(c), canvas: c, name: (file.name || 'Photo').replace(/\.[^.]+$/, '') };
+  // A batch keeps photos as they are; designs store them at the size at which they are edited.
+  return { id: await (host ? storeFile(file, c) : storePhoto(c)), canvas: c, name: (file.name || 'Photo').replace(/\.[^.]+$/, '') };
 }
 
 export async function insertPhotos(files) {
@@ -546,7 +570,7 @@ function setCrop(l, crop) {
 /** Automatic mask at the photo's size, with a smooth edge pulled slightly inwards. */
 async function autoMask(srcId) {
   const src = await loadImage(srcId);
-  const cut = await computeCutout(await sdb.getBlob(srcId), { maxSide: 1600 });
+  const cut = await computeCutout(await imageBlob(srcId), { maxSide: 1600 });
   const small = await blobToCanvas(cut.blob);
   if (cut.method === 'plain') dropCastShadow(small, src);
   const mask = copyCanvas(small, src.width, src.height);
@@ -622,11 +646,12 @@ export async function openCutout(l) {
 }
 
 export async function openRetouch(l) {
-  const out = await retouch(await loadImage(l.srcId));
+  const src = await loadImage(l.srcId);
+  const out = await retouch(src);
   const layer = layerById(l.id);
   if (!out || !layer) return;
   await editing('Applying…', async () => {
-    layer.srcId = await storePhoto(out);
+    layer.srcId = made(await storeRetouched(l.srcId, src, out), l.srcId, 'retouch');
     await refresh();
     commit();
   });
@@ -634,12 +659,13 @@ export async function openRetouch(l) {
 
 /** Resolves to true if the photo was changed. */
 export async function openEnhance(l) {
-  const src = await loadImage(l.srcId);
+  // Phones edit on a smaller copy than what they can enhance.
+  const src = host && MAX_SIDE < 3000 ? await blobToCanvas(await imageBlob(l.srcId), 3000) : await loadImage(l.srcId);
   const out = await aiEnhance(src);
   const layer = layerById(l.id);
   if (!out || !layer) return undefined;
   return editing('Applying…', async () => {
-    layer.srcId = await storePhoto(out);
+    layer.srcId = made(await storePhoto(out), l.srcId, 'enhance');
     Object.assign(layer, { iw: out.width, ih: out.height });
     await refresh();
     commit();
@@ -853,7 +879,7 @@ export function onKey(e) {
   else if (mod && (key === '=' || key === '+')) ed.zoomBy(1.25);
   else if (mod && key === '-') ed.zoomBy(0.8);
   else if (mod && key === '0') ed.zoomBy(0);
-  else if (mod && key === 's') openExport();
+  else if (mod && key === 's') host ? flush() : openExport();
   else if (mod) return;
   else if ((key === 'delete' || key === 'backspace') && l) removeSelected();
   else if (key === 'escape') select(null);
