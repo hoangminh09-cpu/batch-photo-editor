@@ -478,6 +478,247 @@ const scenarios = {
     return page;
   },
 
+  /** Enhance on several photos: in the background, one undo step, resumable, and back to the original. */
+  async enhance() {
+    const page = await open({ viewport: { width: 1200, height: 800 } });
+    await page.evaluate(async (photos) => {
+      const { store } = window.__rePhotoroom;
+      const { acquireImage, canvasToBlob } = await import('./js/imageproc.js');
+      const files = await (await import(photos)).makeDemoFiles(4);
+      window.shrunk = async (file, side, name) => {
+        const img = await acquireImage(file);
+        const c = document.createElement('canvas');
+        c.width = c.height = side;
+        c.getContext('2d').drawImage(img.src, 0, 0, side, side);
+        img.release();
+        return new File([await canvasToBlob(c)], `${name}.png`, { type: 'image/png' });
+      };
+      await store.addFiles(await Promise.all(files.map((f, i) => window.shrunk(f, i === 3 ? 2100 : 260, `photo ${i}`))));
+    }, PHOTOS);
+    const ready = () => page.waitForFunction(() => Object.values(window.__rePhotoroom.store.project.items).every((i) => i.status === 'ready' && i.cutoutBlobId));
+    await ready();
+    const items = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => ({ state: i.enhance?.state, w: i.sourceDims.width, src: i.sourceBlobId, cut: i.cutoutBlobId, box: i.cutoutBox, method: i.cutoutMethod })));
+    const idle = (timeout = 60000) => page.waitForFunction(() => !window.__rePhotoroom.store.enhancing, null, { timeout });
+    const before = await items();
+    const look = () => page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const { renderItem } = await import('./js/imageproc.js');
+      const c = await renderItem(store.allItemsInOrder()[0], store.getBlob, { maxDim: 300 });
+      return [...c.getContext('2d').getImageData(0, 0, c.width, c.height).data];
+    });
+    const plain = await look();
+
+    // Through the interface: the large photo is left out unless asked for.
+    await page.keyboard.press('Control+a');
+    await page.click('[data-sel="more"]');
+    await page.click('.menu-item:has-text("Enhance")');
+    check((await page.innerText('#ehStart')) === 'Enhance 3 photos', 'the large photo should be left out at first');
+    await page.shot('enhance-dialog');
+    await page.click('#ehLarge');
+    check((await page.innerText('#ehStart')) === 'Enhance 4 photos', 'the large photo should be offered');
+    await page.click('#ehLarge');
+    await page.click('#ehStart');
+    await page.waitForFunction(() => /Enhancing 1 of 3/.test(document.querySelector('#enhanceBar').innerText), null, { timeout: 30000 });
+    await page.shot('enhance-running');
+    // The rest of the batch stays editable, also through undo, and photos that come in meanwhile are cut out.
+    await page.evaluate(() => window.__rePhotoroom.store.applyBackground({ type: 'color', color: [250, 240, 230, 1] }));
+    await page.evaluate(async (photos) => window.__rePhotoroom.store.addFiles(await (await import(photos)).makeDemoFiles(1)), PHOTOS);
+    await idle();
+    const after = await items();
+    check(after.length === 5 && after.slice(0, 3).every((i, n) => i.state === 'done' && i.w === 520 && i.src !== before[n].src && i.method === before[n].method), `not enhanced: ${JSON.stringify(after)}`);
+    check(after[3].state === undefined && after[3].src === before[3].src, 'the large photo should not have changed');
+    check(after.slice(0, 3).every((i, n) => ['x', 'y', 'w', 'h'].every((k) => Math.abs(i.box[k] - before[n].box[k] * 2) <= 4)), `the cut-out moved: ${JSON.stringify([before[0].box, after[0].box])}`);
+    check(/Enhanced 3 photos/.test(await page.innerText('#toasts')), 'the end should be announced');
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.undo(); store.undo(); }); // the import and the background
+    check((await items()).slice(0, 3).every((i) => i.state === 'done'), 'undoing a later edit should keep the enhanced photos');
+    const sharp = await look();
+    const diff = sharp.reduce((n, v, i) => n + Math.abs(v - plain[i]), 0) / sharp.length;
+    check(diff > 0.05 && diff < 6, `the enhanced photo should look the same but sharper (${diff.toFixed(2)})`);
+    await page.evaluate(() => window.__rePhotoroom.store.undo());
+    check(JSON.stringify(await items()) === JSON.stringify(before), 'one more undo should bring the original photos back');
+    await page.evaluate(() => window.__rePhotoroom.store.redo());
+    check((await items()).slice(0, 3).every((i) => i.state === 'done'), 'redo should bring the enhanced photos back');
+
+    // Quick look compares, and the originals survive a reload.
+    await page.evaluate(() => window.__rePhotoroom.store.flush());
+    await page.reload();
+    await page.waitForFunction(() => window.__rePhotoroom?.store.itemCount === 4);
+    await page.locator('.tile').first().dblclick();
+    const shown = () => page.evaluate(() => document.querySelector('#focusStage canvas')?.toDataURL());
+    await page.waitForSelector('#focusStage canvas');
+    const now = await shown();
+    await page.click('#fkBefore');
+    await page.waitForFunction((now) => document.querySelector('#focusStage canvas').toDataURL() !== now, now);
+    await page.shot('enhance-quick-look');
+    await page.keyboard.press('Escape');
+
+    // A cut-out fixed after enhancing is kept when the enhancement goes.
+    await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const { cutoutFromMask } = await import('./js/imageproc.js');
+      const [a, b] = store.allItemsInOrder();
+      const m = document.createElement('canvas');
+      m.width = m.height = 520;
+      m.getContext('2d').fillRect(100, 100, 200, 300);
+      store.setManualCutout(a.id, await cutoutFromMask(store.getBlob(a.sourceBlobId), m), a.sourceBlobId);
+      await store.revertEnhance([a.id, b.id]);
+    });
+    const back = await items();
+    check(back[0].src === before[0].src && back[0].w === 260 && back[0].method === 'manual' && Math.abs(back[0].box.x - 50) <= 2 && Math.abs(back[0].box.w - 100) <= 4, `the fixed cut-out was lost: ${JSON.stringify(back[0])}`);
+    check(back[1].src === before[1].src && back[1].cut === before[1].cut, 'the original should be back as it was');
+
+    // Closed in the middle: it waits for the user, then goes on. Cancel leaves nothing behind.
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.enhanceItems(store.allItemsInOrder().slice(0, 2).map((i) => i.id)); return store.flush(); });
+    await page.reload();
+    await page.waitForFunction(() => /2 photos still to enhance/.test(document.querySelector('#enhanceBar').innerText));
+    await page.shot('enhance-waiting');
+    await page.click('[data-enhance="continue"]');
+    await idle();
+    check((await items()).slice(0, 3).every((i) => i.state === 'done'), 'it should go on after a reload');
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.enhanceItems([store.allItemsInOrder()[3].id], { large: true }); });
+    await page.waitForFunction(() => window.__rePhotoroom.store.enhancingId);
+    await page.click('[data-enhance="cancel"]');
+    await page.waitForTimeout(500);
+    check((await items())[3].state === undefined && (await items())[3].src === before[3].src && !(await page.isVisible('#enhanceBar')), 'cancel should leave the photo alone');
+
+    // One photo opens the tool with its before / after view, always on the original.
+    await page.evaluate(() => { const { store } = window.__rePhotoroom; store.selectItem(store.allItemsInOrder()[0].id); });
+    await page.click('[data-sel="more"]');
+    await page.click('.menu-item:has-text("Enhance")');
+    await page.waitForSelector('.enhance-result:not(.hidden)', { timeout: 60000 });
+    await page.click('#tool [data-t="done"]');
+    await page.waitForFunction(() => /Photo updated/.test(document.querySelector('#toasts').innerText));
+    const one = (await items())[0];
+    check(one.state === 'done' && one.w === 520 && one.src !== after[0].src, `enhancing by hand went wrong: ${JSON.stringify(one)}`);
+    await page.waitForFunction(() => !document.querySelector('.tile .handoff'));
+    await page.shot('enhance-done');
+    return page;
+  },
+
+  /** On a phone, Enhance makes room for the photo tools and exports, then goes on by itself. */
+  async enhancePhone() {
+    const page = await open(phone);
+    await page.evaluate(async () => {
+      const files = await Promise.all(['#a33', '#36a'].map(async (color, n) => {
+        const c = document.createElement('canvas');
+        c.width = c.height = 200;
+        const x = c.getContext('2d');
+        x.fillStyle = '#fff';
+        x.fillRect(0, 0, 200, 200);
+        x.fillStyle = color;
+        x.fillRect(50, 40, 100, 120);
+        return new File([await new Promise((r) => c.toBlob(r))], `small ${n}.png`, { type: 'image/png' });
+      }));
+      await window.__rePhotoroom.store.addFiles(files);
+    });
+    await page.waitForFunction(() => document.querySelectorAll('.tile.has-preview').length === 2);
+    await page.tap('[data-tabbar="select"]');
+    await page.tap('#btnSelAll');
+    await page.tap('[data-tabbar="more"]');
+    await page.waitForTimeout(400);
+    await page.shot('enhance-phone-menu');
+    await page.tap('.menu-item:has-text("Enhance")');
+    await page.waitForTimeout(400);
+    await page.shot('enhance-phone-dialog');
+    await page.tap('#ehStart');
+    await page.waitForFunction(() => window.__rePhotoroom.store.enhancingId);
+    await page.waitForSelector('.tile .handoff');
+    await page.waitForTimeout(400);
+    await page.shot('enhance-phone-running');
+    await page.noOverflow('enhance bar');
+    const names = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const { files } = await store.exportItems({ pack: 'images' }); // the bar must survive it
+      store.holdEnhance(true);
+      await new Promise((r) => setTimeout(r, 300));
+      const held = [store.enhancingId, document.querySelector('#enhanceBar').innerText.split('\n')[0], document.querySelectorAll('.tile .handoff:not(.leaving)').length];
+      store.holdEnhance(false);
+      return [files.length, ...held];
+    });
+    check(names[0] === 2 && names[1] === null && /paused/.test(names[2]) && names[3] === 0, `Enhance did not pause: ${names}`);
+    await page.waitForFunction(() => Object.values(window.__rePhotoroom.store.project.items).every((i) => i.enhance?.state === 'done' && i.sourceDims.width === 400), null, { timeout: 60000 });
+    check(!(await page.isVisible('#enhanceBar')), 'the bar should go when Enhance is done');
+    return page;
+  },
+
+  /** What is not finished or cannot be saved is said out loud. */
+  async honest() {
+    const page = await open({ viewport: { width: 1200, height: 800 } });
+    // Busy backgrounds need a model. "Not now" counts for all of them, until the user tries again.
+    await page.evaluate(async () => {
+      const files = await Promise.all([0, 1, 2, 3].map(async (n) => {
+        const c = document.createElement('canvas');
+        c.width = c.height = 300;
+        const x = c.getContext('2d');
+        for (let i = 0; i < 900; i++) {
+          x.fillStyle = `hsl(${(i * 47 + n * 30) % 360} 70% ${30 + (i % 5) * 10}%)`;
+          x.fillRect((i * 37) % 300, (i * 61) % 300, 40, 40);
+        }
+        return new File([await new Promise((r) => c.toBlob(r))], `busy ${n}.png`, { type: 'image/png' });
+      }));
+      window.asked = 0;
+      new MutationObserver((l) => l.forEach((m) => m.addedNodes.forEach((n) => n.matches?.('.matte-ask') && window.asked++))).observe(document.body, { childList: true });
+      window.__rePhotoroom.store.addFiles(files);
+    });
+    const failed = () => page.waitForFunction(() => { const i = Object.values(window.__rePhotoroom.store.project.items); return i.length === 4 && i.every((x) => x.status === 'failed'); });
+    await page.click('.matte-ask [data-m=""]');
+    await failed();
+    check((await page.evaluate(() => window.asked)) === 1, 'the model question should come once, not for each photo');
+    await page.locator('[data-action="tile-retry"]').first().click();
+    await page.click('.matte-ask [data-m=""]');
+    await failed();
+    check((await page.evaluate(() => window.asked)) === 2, 'trying again should ask once more, for all photos together');
+    await page.click('#btnExport');
+    check(/4 photos could not be cut out/.test(await page.innerText('#exNote')), 'the export should mention failed cut-outs');
+    await page.click('#exCancel');
+
+    // An export waits for cut-outs that are still being made.
+    const waited = await page.evaluate(async (photos) => {
+      const { store } = window.__rePhotoroom;
+      store.selectAll();
+      store.deleteItems();
+      await store.addFiles(await (await import(photos)).makeDemoFiles(3));
+      window.__rePhotoroom.openExportModal();
+      const note = document.querySelector('#exNote').textContent;
+      const steps = [];
+      const { files } = await store.exportItems({ pack: 'images' }, (p) => steps.push(p.state));
+      return { note, waited: steps.includes('waiting'), files: files.length, cut: store.allItemsInOrder().every((i) => i.cutoutBlobId) };
+    }, PHOTOS);
+    check(/still being cut out/.test(waited.note) && waited.waited && waited.files === 3 && waited.cut, `the export did not wait: ${JSON.stringify(waited)}`);
+    await page.waitForFunction(() => !document.querySelector('#exNote').textContent);
+    await page.click('#exCancel');
+
+    // A batch that cannot be saved must not claim to be.
+    await page.waitForTimeout(1800);
+    await page.evaluate(() => {
+      window.realPut = IDBObjectStore.prototype.put;
+      IDBObjectStore.prototype.put = () => { throw new DOMException('full', 'QuotaExceededError'); };
+      const { store } = window.__rePhotoroom;
+      store.renameItem(store.allItemsInOrder()[0].id, 'Lost');
+    });
+    await page.waitForFunction(() => document.querySelector('#saveState').textContent === 'Not saved' && /could not be saved/.test(document.querySelector('#toasts').innerText));
+    // Enhance keeps the photo it had, and what is left waits.
+    const kept = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const item = store.allItemsInOrder()[0];
+      const was = item.sourceBlobId;
+      try {
+        await store.setEnhanced(item.id, { blob: new Blob(['x']), dims: { width: 1, height: 1 }, cut: null }, item);
+        return 'no error';
+      } catch (e) {
+        return e.unsaved && store.allItemsInOrder()[0].sourceBlobId === was;
+      }
+    });
+    check(kept === true, `a photo that could not be saved replaced the old one (${kept})`);
+    await page.evaluate(() => {
+      IDBObjectStore.prototype.put = window.realPut;
+      const { store } = window.__rePhotoroom;
+      store.renameItem(store.allItemsInOrder()[0].id, 'Kept');
+    });
+    await page.waitForFunction(() => document.querySelector('#saveState').textContent === 'Saved');
+    return page;
+  },
+
   /** Exported pixels: white behind JPGs, and full resolution for big photos. */
   async exportPixels() {
     const page = await open({ viewport: { width: 1200, height: 800 } });

@@ -251,13 +251,13 @@ function drawContain(ctx, bmp, w, h) {
  * exact; everything else goes to the on-device model.
  * ai: 'auto' (default), 'always' or 'never'.
  * ok is false when there is nothing sensible to remove, such as a close-up that
- * fills the frame. Callers then keep the whole photo.
+ * fills the frame. Callers then keep the whole photo. asked: see findSubject().
  */
-export function computeCutout(sourceBlob, { maxSide = CUTOUT_SIDE, ai = 'auto' } = {}) {
+export function computeCutout(sourceBlob, { maxSide = CUTOUT_SIDE, ai = 'auto', asked } = {}) {
   return cutOut(sourceBlob, maxSide, async (img, canvas) => {
     const plain = ai === 'always' ? null : plainBackdropMask(img);
     if (plain || ai === 'never') return { alpha: plain, method: 'plain' };
-    const found = await findSubject((c, side) => c.drawImage(canvas, 0, 0, side, side));
+    const found = await findSubject((c, side) => c.drawImage(canvas, 0, 0, side, side), asked);
     return { alpha: isSubject(found) ? refineMask(img, found) : null, method: 'model' };
   });
 }
@@ -285,6 +285,16 @@ export const cutoutFromMask = (sourceBlob, mask, { maxSide = CUTOUT_SIDE } = {})
     releaseCanvas(c);
     return { alpha: Uint8Array.from({ length: width * height }, (_, p) => data[p * 4 + 3]), method: 'manual' };
   });
+
+/** The same cut-out for another version of its photo, such as an enlarged one. cutout: a blob. */
+export async function moveCutout(sourceBlob, cutout) {
+  const mask = await acquireImage(cutout);
+  try {
+    return await cutoutFromMask(sourceBlob, mask.src);
+  } finally {
+    mask.release();
+  }
+}
 
 /**
  * Full-size alpha for an area the user tapped. With `rest`, it is the alpha of

@@ -5,7 +5,7 @@ import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
 import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
 import { sdb } from './db.js';
-import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, makeCanvas, meanColor } from './fx.js';
+import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, isOpaque, makeCanvas, meanColor } from './fx.js';
 import { applyTemplate, fitText, mainSubject, photoLayer, resizeDoc, scaleLayer } from './model.js';
 import {
   blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, layerBitmap, layoutText, loadImage, photoCanvas, preload, renderDoc, storeImage,
@@ -495,13 +495,6 @@ export function alignTo(l, where) {
   commit();
 }
 
-const isOpaque = (c) => {
-  const s = copyCanvas(c, Math.min(256, c.width), Math.min(256, c.height));
-  const d = s.getContext('2d').getImageData(0, 0, s.width, s.height).data;
-  releaseCanvas(s);
-  for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return false;
-  return true;
-};
 export const storePhoto = (c) => (isOpaque(c) ? storeImage(c, 'image/jpeg') : storeImage(c));
 
 /** Reads an image file; resolves to { id, canvas, name }. */

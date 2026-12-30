@@ -1,15 +1,18 @@
-/** Talks to one model worker, one question at a time. Pending requests reject with STOPPED when `signal` aborts. */
+/**
+ * Talks to one model worker, one question at a time. Pending requests reject with STOPPED when
+ * `signal` aborts. A request can bring its own signal, for a worker that outlives its first job.
+ */
 export function openWorker(url, signal, onDownload) {
   const worker = new Worker(url, { type: 'module' });
   return {
     close: () => worker.terminate(),
-    request: (message, transfer = []) =>
+    request: (message, transfer = [], until = signal) =>
       new Promise((ok, fail) => {
         const stopped = () => fail(new Error('STOPPED'));
-        if (signal.aborted) return stopped();
-        signal.addEventListener('abort', stopped, { once: true });
+        if (until.aborted) return stopped();
+        until.addEventListener('abort', stopped, { once: true });
         const settle = (fn, v) => {
-          signal.removeEventListener('abort', stopped);
+          until.removeEventListener('abort', stopped);
           fn(v);
         };
         worker.onmessage = ({ data }) => {

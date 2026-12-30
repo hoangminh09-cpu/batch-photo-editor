@@ -13,6 +13,21 @@ function mergeFields(base, mine, theirs) {
   return out;
 }
 
+/** These belong to one version of a photo: a mix of two would put a cut-out on the wrong picture. */
+export const VERSION_FIELDS = ['sourceBlobId', 'sourceDims', 'cutoutBlobId', 'cutoutBox', 'cutoutOk', 'cutoutCoverage', 'cutoutMethod'];
+
+function mergeItem(base, mine, theirs) {
+  const out = mergeFields(base, mine, theirs);
+  const fields = [...VERSION_FIELDS, 'enhance'];
+  const of = (item) => fields.map((k) => item[k]);
+  const from = pick(of(base), of(mine), of(theirs));
+  fields.forEach((k, i) => {
+    if (from[i] === undefined) delete out[k];
+    else out[k] = from[i];
+  });
+  return out;
+}
+
 /** base is the version both tabs started from. */
 export function mergeProject(base, mine, theirs) {
   const out = mergeFields(base, mine, theirs);
@@ -20,7 +35,7 @@ export function mergeProject(base, mine, theirs) {
   for (const id of new Set([...Object.keys(mine.items), ...Object.keys(theirs.items)])) {
     const [b, m, t] = [base.items[id], mine.items[id], theirs.items[id]];
     if (!b) out.items[id] = m || t; // added in one of the tabs
-    else if (m && t) out.items[id] = mergeFields(b, m, t); // otherwise one of them deleted it
+    else if (m && t) out.items[id] = mergeItem(b, m, t); // otherwise one of them deleted it
   }
 
   // Both may have moved or added photos: every photo must end up in exactly one section.

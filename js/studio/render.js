@@ -387,6 +387,8 @@ function layerShadow(l, bmp, scale, quality) {
   if (s.type === 'drop') {
     ctx.globalAlpha = k;
     ctx.drawImage(ink, margin - p + ((s.dx || 0) / 100) * size * 0.5, margin - p + ((s.dy || 0) / 100) * size * 0.5);
+    // Without this, wide blurs apply the intensity twice. Saved designs were made with that look, so only shadows from Batch are exact.
+    if (s.exact) ctx.globalAlpha = 1;
     gaussian(canvas, ((s.blur ?? 20) / 100) * size * 0.1);
   } else if (s.type === 'floating') {
     // Hovering product: a soft pool on the ground below it.

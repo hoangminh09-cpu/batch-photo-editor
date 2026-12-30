@@ -67,6 +67,7 @@ let noticeCount = 0;
 
 let activeOverlay = null; // { el, dismissible, onClose }
 let focusedItemId = null;
+let focusBefore = false; // Quick look shows the photo from before Enhance
 let focusRenderToken = 0;
 
 let aiState = { prompt: '', loading: false, candidates: [] };
@@ -136,8 +137,8 @@ function setSaveState(kind) {
     el.textContent = 'Saving…';
     el.classList.add('saving');
   } else {
-    el.textContent = 'Saved';
-    el.classList.remove('saving');
+    el.textContent = kind === 'failed' ? 'Not saved' : 'Saved';
+    el.classList.toggle('saving', kind === 'failed');
   }
 }
 
@@ -231,6 +232,7 @@ function updateTileState(el, item) {
 }
 
 const CUTTING = { label: 'Cutting out…', musing: true };
+const ENHANCING = { label: 'Enhancing…' };
 
 /** A tile being worked on shows its picture, or else the original photo, under a moving light. */
 function shimmerTile(itemId, el, words) {
@@ -300,7 +302,8 @@ function scheduleTileRender(itemId, el) {
     ctx.drawImage(canvas, 0, 0);
     el.classList.add('has-preview');
     el._renderedStamp = stamp;
-    endShimmer(el);
+    if (store.enhancingId === itemId) shimmerTile(itemId, el, ENHANCING);
+    else endShimmer(el);
   });
 }
 
@@ -425,6 +428,57 @@ function updateTileSelection() {
   }
 }
 
+/* ============================================================ Enhance bar */
+const enhanceBar = $('enhanceBar');
+let letSleep = null; // set while the screen is kept on
+
+const photos = (n) => `${n} photo${n === 1 ? '' : 's'}`;
+
+function timeLeft(seconds) {
+  const min = Math.ceil(seconds / 60);
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)} h ${min % 60} min`;
+}
+
+/** What Enhance is doing in the background, or what it left undone the last time. */
+function renderEnhanceBar() {
+  const s = view === 'workspace' && store.project ? store.enhancing : null;
+  enhanceBar.classList.toggle('hidden', !s);
+  keepScreenOn(!!s && !s.waiting);
+  if (!s) return;
+  let text;
+  if (s.waiting) text = `${photos(s.waiting)} still to enhance`;
+  else if (s.held) text = 'Enhance is paused for a moment';
+  else if (!s.id) text = `Enhance starts after the cut-outs (${photos(s.total - s.at + 1)})`;
+  else if (s.download < 100) text = `Enhance is loading its model: ${s.download}%`;
+  else text = `Enhancing ${s.at} of ${s.total}${s.left ? `, about ${timeLeft(s.left)} left` : ''}`;
+  const kind = s.waiting ? 'waiting' : 'running';
+  if (enhanceBar.dataset.kind !== kind) {
+    enhanceBar.dataset.kind = kind;
+    enhanceBar.innerHTML = `<span></span>${s.waiting ? '<button class="btn sm" data-enhance="continue">Continue</button>' : ''}
+      <button class="btn ghost sm" data-enhance="cancel">Cancel</button>${s.waiting ? '' : '<div class="progress-track" role="progressbar" aria-label="Enhance"><div class="progress-fill"></div></div>'}`;
+  }
+  enhanceBar.firstChild.textContent = text;
+  if (s.waiting) return;
+  enhanceBar.querySelector('[role="progressbar"]').ariaValueNow = Math.round(s.part * 100);
+  enhanceBar.querySelector('.progress-fill').style.scale = `${(s.part * 100).toFixed(1)}% 1`;
+}
+
+async function keepScreenOn(on) {
+  if (on === !!letSleep) return;
+  if (!on) {
+    letSleep();
+    letSleep = null;
+    return;
+  }
+  let over = false;
+  letSleep = () => (over = true);
+  const release = await keepAwake();
+  if (over) release();
+  else letSleep = release;
+}
+
 /* ============================================================ Selection bar */
 function renderSelectionBar() {
   let bar = $('selectionBar');
@@ -465,9 +519,13 @@ function deleteSelected() {
 function openMoreMenu(anchor) {
   const n = store.selection.size;
   const run = (action) => () => handleSelectionAction(action);
+  const enhanced = store.selectedItems.some((i) => i.enhance?.state === 'done');
   openMenu(anchor, [
     { label: 'Copy look', icon: 'copy', action: run('copy') },
     { label: 'Paste look', icon: 'paste', disabled: !store.clipboard, action: run('paste') },
+    { sep: true },
+    { label: n === 1 ? 'Enhance' : 'Enhance…', icon: 'star', action: run('enhance') },
+    ...(enhanced ? [{ label: 'Remove enhancement', icon: 'image', action: run('unenhance') }] : []),
     { label: 'Redo cut-out', icon: 'scissors', action: run('recut') },
     { sep: true },
     ...(n === 1 ? [{ label: 'Duplicate', icon: 'duplicate', action: run('duplicate') }] : []),
@@ -519,6 +577,13 @@ function handleSelectionAction(action, btn) {
       break;
     case 'recut':
       redoCutouts([...store.selection]);
+      break;
+    case 'enhance':
+      if (store.selection.size > 1) openEnhanceModal();
+      else enhanceOne(first.id);
+      break;
+    case 'unenhance':
+      removeEnhancement([...store.selection]);
       break;
     case 'duplicate':
       store.duplicateItem(first.id);
@@ -665,6 +730,7 @@ function goBack() {
 
 /** Back to the start page, once the last change is saved. */
 async function goHome() {
+  store.holdEnhance(true);
   await store.flush().catch(() => {});
   location.href = './index.html';
 }
@@ -1573,6 +1639,7 @@ async function handleInspAction(action, btn) {
 /* ============================================================ Store events */
 function onStoreChange(e) {
   const d = e.detail || {};
+  renderEnhanceBar();
   if (view !== 'workspace') {
     updateTopbar();
     renderSelectionBar();
@@ -1617,6 +1684,7 @@ function applyView() {
     renderGrid();
     renderInspector();
   }
+  renderEnhanceBar();
   renderSelectionBar();
 }
 
@@ -1839,6 +1907,7 @@ function openFocusModal(id = null) {
   const ids = store.allItemsInOrder().map((i) => i.id);
   if (!ids.length) return;
   focusedItemId = id && ids.includes(id) ? id : ids[0];
+  focusBefore = false;
   renderFocusOverlay();
 }
 
@@ -1853,6 +1922,7 @@ function renderFocusOverlay() {
     `<div class="modal wide" role="dialog" aria-modal="true" aria-label="Quick look">
       <div class="modal-head">
         <h2>Quick look</h2>
+        <button class="btn sm" id="fkBefore" aria-pressed="false">Show without Enhance</button>
         <button class="icon-btn sm" id="fkClose" title="Close (Esc)">${svgIcon('close', 16)}</button>
       </div>
       <div class="modal-body">
@@ -1871,7 +1941,12 @@ function renderFocusOverlay() {
     },
   );
   overlay.querySelector('#fkClose').onclick = () => closeOverlay();
+  overlay.querySelector('#fkBefore').onclick = () => {
+    focusBefore = !focusBefore;
+    drawFocus();
+  };
   const step = (by) => () => {
+    focusBefore = false;
     focusedItemId = ids[(ids.indexOf(focusedItemId) + by + ids.length) % ids.length];
     drawFocus(); // in the same dialog, so nothing but the photo changes
   };
@@ -1885,9 +1960,14 @@ async function drawFocus() {
   const item = store.project?.items[focusedItemId];
   const overlay = activeOverlay?.el;
   if (!item || !overlay) return;
+  const from = item.enhance?.from;
+  const button = overlay.querySelector('#fkBefore');
+  button.classList.toggle('hidden', !from);
+  button.classList.toggle('active-soft', focusBefore);
+  button.ariaPressed = focusBefore;
   let shown;
   try {
-    shown = await renderItem(item, store.getBlob, { maxDim: 1000 });
+    shown = await renderItem(focusBefore && from ? { ...item, ...from } : item, store.getBlob, { maxDim: 1000 });
   } catch {
     shown = document.createElement('span');
     shown.className = 'hint';
@@ -1961,6 +2041,7 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
           </select>
         </div>
         <p class="hint" style="margin-top:2px">Larger sizes go up to 4096 px and add no detail. Keep the app open while it works.</p>
+        <p class="hint export-note" id="exNote" role="status"></p>
         <div class="progress-wrap hidden" id="exProgress">
           <div class="progress-track"><div class="progress-fill" id="exFill"></div></div>
           <div class="progress-text"><span class="pt-name" id="exStep">Starting…</span><span id="exPct">0%</span></div>
@@ -1975,10 +2056,34 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
       dismissible: false,
       onClose: () => {
         if (escHandler) window.removeEventListener('keydown', escHandler, true);
+        store.removeEventListener('change', note);
       },
     },
   );
   const q = (id) => overlay.querySelector('#' + id);
+  const chosen = () => {
+    const target = q('exTarget').value;
+    if (target === 'selected') return [...store.selection];
+    if (target === 'section' && sec) return sec.itemIds.slice();
+    return store.allItemsInOrder().map((i) => i.id);
+  };
+  /** Says what is not finished yet, so that no photo comes out differently than expected. */
+  function note() {
+    const items = chosen().map((id) => store.project?.items[id]).filter(Boolean);
+    const count = (test) => items.filter(test).length;
+    const cutting = count((i) => i.status === 'processing');
+    const failed = count((i) => i.status === 'failed');
+    const enhance = count((i) => i.enhance?.state === 'queued');
+    const text = [
+      cutting && `${photos(cutting)} ${cutting === 1 ? 'is' : 'are'} still being cut out. The export waits for ${cutting === 1 ? 'it' : 'them'}.`,
+      failed && `${photos(failed)} could not be cut out and will keep the old background.`,
+      enhance && `${photos(enhance)} ${enhance === 1 ? 'is' : 'are'} not enhanced yet and will be exported without it.`,
+    ].filter(Boolean).join(' ');
+    if (q('exNote').textContent !== text) q('exNote').textContent = text;
+  }
+  store.addEventListener('change', note);
+  q('exTarget').onchange = note;
+  note();
   let running = false;
   let cancelled = false;
   const closeBtn = q('exClose');
@@ -2015,11 +2120,7 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
 
   startBtn.onclick = async () => {
     if (running) return;
-    const target = q('exTarget').value;
-    let ids;
-    if (target === 'selected') ids = [...store.selection];
-    else if (target === 'section' && sec) ids = sec.itemIds.slice();
-    else ids = store.allItemsInOrder().map((i) => i.id);
+    const ids = chosen();
     if (!ids.length) {
       toast('Nothing to export', 'warning');
       return;
@@ -2035,6 +2136,7 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
     const upscale = +q('exUpscale').value || 1;
     const pack = q('exPack').value;
     const allowSleep = await keepAwake();
+    store.holdEnhance(true); // both need a lot of memory
     setProgress(1, `Preparing ${ids.length} photo${ids.length === 1 ? '' : 's'}…`);
     try {
       const res = await store.exportItems(
@@ -2042,7 +2144,9 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
         (p) => {
           if (p.phase === 'render') {
             const pct = (p.current / Math.max(1, p.total)) * 90;
-            if (p.state === 'rendering') setProgress(pct, `Rendering ${Math.min(p.current + 1, p.total)} of ${p.total} — ${p.name}`);
+            if (cancelled) return;
+            if (p.state === 'waiting') setProgress(pct, `Waiting for the cut-out of ${p.name}`);
+            else if (p.state === 'rendering') setProgress(pct, `Rendering ${Math.min(p.current + 1, p.total)} of ${p.total} — ${p.name}`);
             else setProgress(pct, `Rendered ${p.current} of ${p.total} — ${p.name}`);
           } else if (p.phase === 'zip') {
             setProgress(90 + (p.current / Math.max(1, p.total)) * 10, `Packing ZIP ${p.current}/${p.total}…`);
@@ -2074,6 +2178,7 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
       toast(`Export failed: ${e?.message || e}`, 'danger', 5000);
     } finally {
       allowSleep();
+      store.holdEnhance(false);
     }
   };
 }
@@ -2199,31 +2304,115 @@ async function redoCutouts(ids) {
 }
 
 let cutoutEditor = null; // loaded on first use
+let enhancer = null;
 const editingCutout = () => !!cutoutEditor?.toolOpen();
 
-async function fixCutout(id) {
-  const item = store.project?.items[id];
+/**
+ * Opens a tool of the photo editor on one photo. work(item, over) resolves to the result, or null;
+ * save(result, item) puts it into the batch. Enhance waits meanwhile, or both would need memory.
+ */
+async function editPhoto(id, what, work, save) {
   const pid = store.project?.id;
-  const source = store.getBlob(item?.sourceBlobId);
-  if (!source) return;
-  try {
-    cutoutEditor ||= await import('./fix-cutout.js');
-  } catch {
-    toast('The cut-out editor could not be loaded. Check your connection and try again.', 'danger', 5000);
-    return;
-  }
+  if (!store.getBlob(store.project?.items[id]?.sourceBlobId)) return;
+  store.holdEnhance(true);
   let el = null;
-  const res = await cutoutEditor.fixCutout(source, item.cutoutOk ? store.getBlob(item.cutoutBlobId) : null, () => {
-    el = tileEls.get(id);
-    if (el) shimmerTile(id, el, { label: 'Applying…' });
-    return { finish() {} }; // the tile finishes when its new preview is painted
-  });
-  if (res && store.project?.id === pid && store.setManualCutout(id, res)) {
-    toast(`Cut-out updated${undoHint}`, 'success', 2600);
+  try {
+    try {
+      cutoutEditor ||= await import('./fix-cutout.js');
+      enhancer ||= await import('./enhance-photos.js');
+    } catch {
+      toast('The photo tools could not be loaded. Check your connection and try again.', 'danger', 5000);
+      return;
+    }
+    const item = store.project?.id === pid && store.project.items[id];
+    if (item?.status !== 'ready') return;
+    const before = { ...item };
+    const res = await work(before, () => {
+      el = tileEls.get(id);
+      if (el) shimmerTile(id, el, { label: 'Applying…' });
+      return { finish() {} }; // the tile finishes when its new preview is painted
+    });
+    if (res && store.project?.id === pid && (await save(res, before))) {
+      toast(`${what} updated${undoHint}`, 'success', 2600);
+      return;
+    }
+    if (el) endShimmer(el);
+    if (res) toast('This photo changed in the meantime, so the result was not saved.', 'warning', 5000);
+  } catch (e) {
+    if (el) endShimmer(el);
+    toast(e?.message || 'Something went wrong', 'danger', 5000);
+  } finally {
+    store.holdEnhance(false);
+  }
+}
+
+const fixCutout = (id) => editPhoto(
+  id, 'Cut-out',
+  (item, over) => cutoutEditor.fixCutout(store.getBlob(item.sourceBlobId), item.cutoutOk ? store.getBlob(item.cutoutBlobId) : null, over),
+  (res, item) => store.setManualCutout(id, res, item.sourceBlobId),
+);
+
+function enhanceOne(id) {
+  if (store.project?.items[id]?.status !== 'ready') {
+    toast('This photo has no finished cut-out yet. Try again in a moment.', 'info');
     return;
   }
-  if (el) endShimmer(el);
-  if (res) toast('This photo changed in the meantime, so the cut-out was not saved.', 'warning', 5000);
+  editPhoto(
+    id, 'Photo',
+    (item, over) => enhancer.enhanceByHand(store.getBlob(store.originalId(item)), store.getBlob(item.cutoutBlobId), over),
+    (res, item) => store.setEnhanced(id, res, item),
+  );
+}
+
+async function removeEnhancement(ids) {
+  const n = await store.revertEnhance(ids);
+  if (n) toast(`Removed the enhancement from ${photos(n)}${undoHint}`, 'success', 2600);
+}
+
+/** Asks before many photos are enhanced: it takes long, and nobody checks each result. */
+async function openEnhanceModal() {
+  try {
+    enhancer ||= await import('./enhance-photos.js');
+  } catch {
+    toast('Enhance could not be loaded. Check your connection and try again.', 'danger', 5000);
+    return;
+  }
+  const items = store.selectedItems;
+  const done = items.filter((i) => ['done', 'queued'].includes(i.enhance?.state)).length;
+  const failed = items.filter((i) => i.status === 'failed').length;
+  const open = items.filter((i) => i.status !== 'failed' && !['done', 'queued'].includes(i.enhance?.state));
+  if (!open.length) {
+    toast(failed ? 'These photos need a cut-out first.' : 'These photos are already enhanced.', 'info');
+    return;
+  }
+  const large = open.filter((i) => i.sourceDims && enhancer.isLarge(i.sourceDims.width, i.sourceDims.height)).length;
+  const onlyLarge = large === open.length;
+  const left = [done && `${photos(done)} already enhanced or waiting`, failed && `${photos(failed)} without a cut-out`].filter(Boolean);
+  const overlay = openOverlay(`<div class="modal" role="dialog" aria-modal="true" aria-label="Enhance photos">
+      <div class="modal-head"><h2>Enhance photos</h2><button class="icon-btn sm" id="ehClose" title="Close (Esc)" aria-label="Close">${svgIcon('close', 16)}</button></div>
+      <div class="modal-body">
+        <p style="margin:0">${onlyLarge
+          ? 'These photos are large already (2048 px or more). Enhance cleans them up, but adds little and can soften fine detail.'
+          : 'Sharpens and cleans up small or blurry photos, and makes them up to twice as large.'}</p>
+        ${large && !onlyLarge ? `<label class="switch-row" style="margin:14px 0 0"><span><b>Include ${large} large ${large === 1 ? 'photo' : 'photos'}</b><small>2048 px or more: they gain little and can lose fine detail</small></span><input type="checkbox" role="switch" id="ehLarge"></label>` : ''}
+        ${left.length ? `<p class="hint">Left out: ${left.join(', ')}.</p>` : ''}
+        <p class="hint">Runs on this device, one photo after the other. Each takes from seconds to minutes. You can go on editing, but keep this page open. The first use downloads up to 20 MB.</p>
+        <p class="hint">AI redraws fine detail. Check logos, small text and fabric afterwards in Quick look, where you can compare. You can remove the enhancement from any photo.</p>
+      </div>
+      <div class="modal-foot"><button class="btn ghost" id="ehCancel">Cancel</button><button class="btn primary" id="ehStart"></button></div>
+    </div>`);
+  const q = (id) => overlay.querySelector('#' + id);
+  const withLarge = () => onlyLarge || !!q('ehLarge')?.checked;
+  const label = () => (q('ehStart').textContent = onlyLarge ? 'Enhance anyway' : `Enhance ${photos(withLarge() ? open.length : open.length - large)}`);
+  label();
+  if (q('ehLarge')) q('ehLarge').onchange = label;
+  q('ehClose').onclick = q('ehCancel').onclick = () => closeOverlay();
+  q('ehStart').onclick = () => {
+    const ids = open.filter((i) => withLarge() || !i.sourceDims || !enhancer.isLarge(i.sourceDims.width, i.sourceDims.height)).map((i) => i.id);
+    const opts = { large: withLarge() };
+    closeOverlay();
+    store.enhanceItems(ids, opts);
+  };
 }
 
 function openTileMenu(anchor, id) {
@@ -2231,12 +2420,15 @@ function openTileMenu(anchor, id) {
   if (!item) return;
   openMenu(anchor, [
     { label: 'Fix cut-out', icon: 'brush', disabled: item.status !== 'ready', action: () => fixCutout(id) },
+    { label: 'Enhance', icon: 'star', disabled: item.status !== 'ready', action: () => enhanceOne(id) },
+    ...(item.enhance?.state === 'done' ? [{ label: 'Remove enhancement', icon: 'image', action: () => removeEnhancement([id]) }] : []),
     { label: 'Quick look', icon: 'expand', action: () => openFocusModal(id) },
     {
       label: 'Open copy in photo editor',
       icon: 'image',
       disabled: item.status !== 'ready',
       action: async () => {
+        store.holdEnhance(true);
         await store.flush();
         location.href = `./index.html?batch=${encodeURIComponent(store.project.id)}&item=${encodeURIComponent(id)}`;
       },
@@ -2323,8 +2515,8 @@ async function onGridClick(e) {
     }
     if (action === 'tile-retry') {
       e.stopPropagation();
-      store.retryItem(itemId);
-      toast('Retrying cut-out…', 'info', 1800);
+      const n = store.retryItem(itemId);
+      toast(n > 1 ? `Retrying ${n} cut-outs…` : 'Retrying cut-out…', 'info', 1800);
       return;
     }
     if (action === 'tile-more') {
@@ -2388,6 +2580,27 @@ function bindEvents() {
   store.addEventListener('cutting', (e) => originalSoon(e.detail, tileEls.get(e.detail)));
   store.addEventListener('saving', () => setSaveState('saving'));
   store.addEventListener('saved', () => setSaveState('saved'));
+  store.addEventListener('notsaved', () => setSaveState('failed'));
+  store.addEventListener('enhance', renderEnhanceBar);
+  store.addEventListener('enhancing', (e) => {
+    const el = tileEls.get(e.detail);
+    if (el?.classList.contains('has-preview')) shimmerTile(e.detail, el, ENHANCING);
+  });
+  store.addEventListener('enhanced', ({ detail: { done, failed, skipped } }) => {
+    const text = [
+      done && `Enhanced ${photos(done)}. Check logos and small text in Quick look.`,
+      failed && `${photos(failed)} could not be enhanced.`,
+      skipped && `${photos(skipped)} ${skipped === 1 ? 'was' : 'were'} large already and left out.`,
+    ].filter(Boolean).join(' ');
+    toast(text, failed ? 'warning' : 'success', 8000);
+  });
+  enhanceBar.addEventListener('click', (e) => {
+    const action = e.target.closest('[data-enhance]')?.dataset.enhance;
+    if (action === 'continue') store.continueEnhance();
+    else if (action === 'cancel') store.cancelEnhance();
+  });
+  // Back from another page with this one kept as it was.
+  window.addEventListener('pageshow', (e) => e.persisted && store.holdEnhance(false));
   store.addEventListener('removed', async () => {
     closeEditor();
     closeOverlay();
@@ -2463,8 +2676,13 @@ function bindEvents() {
   bindPhoneGestures();
   native?.onBack(goBack);
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) store.flush();
-    else store.pullChanges();
+    if (document.hidden) {
+      store.flush();
+      return;
+    }
+    store.pullChanges();
+    keepScreenOn(false); // hiding the page let the screen sleep again
+    renderEnhanceBar();
   });
 
   /* ---- hidden file inputs */

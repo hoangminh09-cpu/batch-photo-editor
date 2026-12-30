@@ -6,8 +6,8 @@ import { blobToCanvas, preload, storeImage } from './render.js';
 import { newDoc, photoLayer, shapeLayer, textLayer } from './model.js';
 import { SIZES } from '../sizes.js';
 import { firstDownload } from '../matte.js';
-import { copyCanvas } from './fx.js';
-import { placeSubject } from '../imageproc.js';
+import { colorPass, copyCanvas, makeCanvas } from './fx.js';
+import { placeSubject, subjectBoxSize } from '../imageproc.js';
 import { sdb } from './db.js';
 import * as E from './editor.js';
 import { bindPanels, connectDialog, loadBrand, loadTemplates, makeScenes, renderPanel, setTab, syncPanel, ui } from './panels.js';
@@ -290,9 +290,17 @@ async function openFromBatch(projectId, itemId) {
   if (!item) throw new Error('That batch photo no longer exists');
   const src = await blobToCanvas(await batchDb.getBlob(item.sourceBlobId));
   const d = item.doc;
-  const custom = d.outputSize?.type === 'custom';
-  const doc = newDoc(item.name, custom ? d.outputSize.width : src.width, custom ? d.outputSize.height : src.height, { type: 'transparent' });
   const bg = d.background || {};
+  const place = d.placement || {};
+  const original = bg.type === 'original';
+  const cut = !original && item.cutoutBlobId ? await blobToCanvas(await batchDb.getBlob(item.cutoutBlobId)) : null;
+  const custom = d.outputSize?.type === 'custom';
+  const box = cut && d.outputSize?.type === 'subjectBox' ? item.cutoutBox : null; // the canvas is just the product
+  const size = custom ? d.outputSize : box ? subjectBoxSize(item) : src;
+  const doc = newDoc(item.name, size.width, size.height, { type: 'transparent' });
+  // Batch measures blur and shadows in pixels of the exported photo, which can be larger than this design.
+  const full = item.sourceDims?.width || src.width;
+  const px = custom ? 1 : doc.w / (box ? (box.w * full) / cut.width : full);
   const image = async (id) => {
     const blob = await batchDb.getBlob(id);
     return blob && E.importImage(new File([blob], 'Image', { type: blob.type }));
@@ -303,30 +311,31 @@ async function openFromBatch(projectId, itemId) {
     const img = await image(bg.blobId);
     if (img) doc.bg = { type: 'image', blobId: img.id, zoom: 100, px: 50, py: 50, blur: 0 };
   }
-  const original = bg.type === 'original';
-  const share = original || d.placement?.type === 'original' ? 1 : 1 - (d.placement?.insetPct ?? 4) / 50;
-  const l = photoLayer(doc, await E.storePhoto(src), src.width, src.height, item.name, share);
-  const turn = { rot: d.placement?.rotation || 0, flipH: !!d.placement?.flipH };
-  const { blur, ...adjust } = d.adjust || {};
-  Object.assign(l.fx.adjust, adjust);
-  if (d.shadow?.type && d.shadow.type !== 'none') Object.assign(l.fx.shadow, { type: 'soft', intensity: d.shadow.intensity, hardness: d.shadow.type === 'hard' ? 85 : 15 });
+  // Without a cut-out, Batch shows the whole photo inside the padding, never turned and without a shadow.
+  const l = photoLayer(doc, await E.storePhoto(src), src.width, src.height, item.name, 1 - (place.insetPct ?? 4) / 50);
+  if (original) {
+    const s = Math.max(doc.w / src.width, doc.h / src.height);
+    Object.assign(l, { w: src.width * s, h: src.height * s });
+  }
   doc.layers.push(l);
-  if (!original && item.cutoutBlobId) {
-    const cut = await blobToCanvas(await batchDb.getBlob(item.cutoutBlobId));
+  if (cut) {
+    const turn = { rot: place.rotation || 0, flipH: !!place.flipH };
+    const framed = !box && place.type === 'original'; // the whole photo is placed and turned, not the product
+    let at = placeSubject(framed ? null : item.cutoutBox, cut.width, cut.height, doc.w, doc.h, framed ? { mode: place.mode, insetPct: 0 } : place);
+    if (box) {
+      const s = doc.w / box.w;
+      at = { s, x: -box.x * s, y: -box.y * s };
+    }
     l.maskId = await storeImage(copyCanvas(cut, src.width, src.height));
     await preload(doc);
-    if (d.placement?.type === 'original') {
-      Object.assign(l, turn);
-      E.trimToSubject(l);
-    } else {
-      // Same place as in Batch, which centres the product and turns it about its own centre.
-      const at = placeSubject(item.cutoutBox, cut.width, cut.height, doc.w, doc.h, d.placement);
-      Object.assign(l, { w: cut.width * at.s, h: cut.height * at.s });
-      Object.assign(l, { x: at.x + l.w / 2, y: at.y + l.h / 2 });
-      E.trimToSubject(l);
-      Object.assign(l, turn, { x: turn.flipH ? doc.w - l.x : l.x });
-    }
-  } else Object.assign(l, turn);
+    Object.assign(l, { w: cut.width * at.s, h: cut.height * at.s });
+    Object.assign(l, { x: at.x + l.w / 2, y: at.y + l.h / 2 });
+    if (framed) Object.assign(l, turn);
+    E.trimToSubject(l);
+    // Otherwise Batch turns the product about its own centre.
+    if (!framed) Object.assign(l, turn, { x: turn.flipH ? doc.w - l.x : l.x });
+    if (d.shadow?.type && d.shadow.type !== 'none') Object.assign(l.fx.shadow, sameShadow(d.shadow, l, px));
+  }
   for (const o of d.layers || []) {
     const at = { x: o.x * doc.w, y: o.y * doc.h, rot: o.rot || 0, opacity: (o.opacity ?? 1) * 100 };
     if (o.type === 'text') {
@@ -343,7 +352,37 @@ async function openFromBatch(projectId, itemId) {
       if (img) doc.layers.push({ ...photoLayer(doc, img.id, img.canvas.width, img.canvas.height, 'Image'), ...at, w: o.w * doc.w, h: (o.w * doc.w) / (o.aspect || 1), sticker: true });
     }
   }
+  // In Batch these change the whole picture, here one layer each.
+  const { blur = 0, light, ...adjust } = d.adjust || {};
+  if (light) l.fx.adjust.light = true;
+  for (const o of doc.layers) {
+    Object.assign(o.fx.adjust, adjust);
+    if (blur) o.fx.blur.amount = Math.min(100, Math.round((blur * px * 100) / (Math.min(o.w, o.h) * 0.08))); // see layerBitmap()
+  }
+  if (doc.bg.type === 'image') Object.assign(doc.bg, { adjust, blur: Math.min(100, Math.round((blur * px * 200) / (Math.min(doc.w, doc.h) * 0.12))) }); // see drawBackground()
+  for (const k of ['color', 'from', 'to']) if (doc.bg[k]) doc.bg[k] = adjustColor(doc.bg[k], adjust);
   await showEditor(doc, { isNew: true });
+}
+
+/** A Batch shadow as a 2D shadow, which is measured against the layer's longer side and turns with it. See layerShadow(). */
+function sameShadow({ type, intensity = 35, blur = 18, dx = 0, dy = 12 }, l, px) {
+  const k = ((type === 'floating' ? 1.8 : type === 'hard' ? 0.5 : 1) * px * 100) / Math.max(l.w, l.h);
+  const a = (-l.rot * Math.PI) / 180;
+  const round = (v) => Math.round(v * 10) / 10;
+  return {
+    type: 'drop', exact: true, intensity, blur: round((blur * k) / 2 / 0.1),
+    dx: round(((dx * Math.cos(a) - dy * Math.sin(a)) * k) / 0.5),
+    dy: round(((dx * Math.sin(a) + dy * Math.cos(a)) * k) / 0.5),
+  };
+}
+
+function adjustColor(hex, adjust) {
+  const c = makeCanvas(1, 1);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = hex;
+  ctx.fillRect(0, 0, 1, 1);
+  colorPass(c, adjust);
+  return rgbaToHex(ctx.getImageData(0, 0, 1, 1).data);
 }
 
 /* --------------------------------------------------------------- events */

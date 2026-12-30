@@ -1589,6 +1589,74 @@ const scenarios = {
     return page;
   },
 
+  /** A copy opened in the photo editor looks like it did in Batch, whatever its settings. */
+  async sameLook() {
+    const page = await open();
+    await page.goto(`${base}/batch.html`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    const want = await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      const { renderItem } = await import('./js/imageproc.js');
+      const grey = { type: 'color', color: [200, 210, 220, 1] };
+      const cases = {
+        'soft shadow': {},
+        'hard shadow, turned and flipped': { shadow: { type: 'hard', intensity: 60, blur: 20, dx: 50, dy: 30 }, placement: { type: 'center', insetPct: 12, rotation: 35, flipH: true } },
+        'floating shadow': { shadow: { type: 'floating', intensity: 50, blur: 30, dx: 0, dy: 30 } },
+        'original background': { background: { type: 'original' }, placement: { type: 'center', insetPct: 4, rotation: 20 } },
+        'product only': { outputSize: { type: 'subjectBox' }, background: grey },
+        'whole photo': { whole: true, background: grey, placement: { type: 'center', insetPct: 10, rotation: 30, flipH: true } },
+        'framed as shot, filled': { background: grey, outputSize: { type: 'custom', width: 1200, height: 800 }, placement: { type: 'original', mode: 'fill', insetPct: 4, rotation: 15 } },
+        'darker and blurred': { background: grey, adjust: { brightness: -25, contrast: 15, saturation: -30, blur: 6 } },
+      };
+      await store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(Object.keys(cases).length));
+      while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+      const out = [];
+      for (const [i, [name, { whole, ...look }]] of Object.entries(cases).entries()) {
+        const item = store.allItemsInOrder()[i];
+        if (whole) store.setManualCutout(item.id, { whole: true });
+        Object.assign(item.doc, look);
+        const c = await renderItem(item, store.getBlob);
+        const small = document.createElement('canvas');
+        small.width = 240;
+        small.height = Math.round((240 * c.height) / c.width);
+        const x = small.getContext('2d');
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(c, 0, 0, small.width, small.height);
+        out.push({ name, id: item.id, ratio: c.width / c.height, w: small.width, h: small.height, px: [...x.getImageData(0, 0, small.width, small.height).data] });
+      }
+      store.touch();
+      await store.flush();
+      return { pid: store.project.id, out };
+    });
+    const off = [];
+    for (const { name, id, ratio, w, h, px } of want.out) {
+      await page.goto(`${base}/index.html?batch=${want.pid}&item=${id}`);
+      await page.waitForSelector('body[data-ready][data-view="editor"]');
+      const got = await page.evaluate(async ([w, h, px]) => {
+        const { renderDoc } = await import('./js/studio/render.js');
+        const { doc } = window.__studio.ed;
+        const c = await renderDoc(doc);
+        const small = document.createElement('canvas');
+        small.width = w;
+        small.height = h;
+        const x = small.getContext('2d');
+        x.imageSmoothingQuality = 'high';
+        x.drawImage(c, 0, 0, w, h);
+        const d = x.getImageData(0, 0, w, h).data;
+        let differ = 0;
+        for (let i = 0; i < d.length; i += 4) if ([0, 1, 2, 3].some((k) => Math.abs(d[i + k] - px[i + k]) > 12)) differ++;
+        return { ratio: doc.w / doc.h, differ: (100 * differ) / (w * h) };
+      }, [w, h, px]);
+      await page.shot(`same-${name.replace(/\W+/g, '-')}`);
+      off.push(`${name} ${got.differ.toFixed(1)}%`);
+      // Blur in Batch lets the outermost pixels fade out, here they stay: a frame of about 3%.
+      page.worst = Math.max(page.worst || 0, Math.abs(got.ratio / ratio - 1) > 0.01 ? 100 : got.differ - (/blurred/.test(name) ? 3 : 0));
+    }
+    console.log(`  batch and photo editor differ: ${off.join(', ')}`);
+    check(page.worst < 2, `a copy looks different in the photo editor: ${off.join(', ')}`);
+    return page;
+  },
+
   async fromBatch() {
     const page = await open();
     await page.goto(`${base}/batch.html`);

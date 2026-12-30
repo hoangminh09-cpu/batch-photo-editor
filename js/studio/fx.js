@@ -17,6 +17,15 @@ export function copyCanvas(src, w = src.width, h = src.height) {
   return c;
 }
 
+/** Judged on a small copy. Decides whether a photo can be stored as JPG. */
+export function isOpaque(c) {
+  const s = copyCanvas(c, Math.min(256, c.width), Math.min(256, c.height));
+  const d = s.getContext('2d').getImageData(0, 0, s.width, s.height).data;
+  releaseCanvas(s);
+  for (let i = 3; i < d.length; i += 4) if (d[i] < 250) return false;
+  return true;
+}
+
 /* ------------------------------------------------------------------ blur */
 /** Gaussian blur in place. Large radii run on a smaller copy, which looks the same. */
 export function gaussian(canvas, sigma) {

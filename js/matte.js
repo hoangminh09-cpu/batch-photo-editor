@@ -12,6 +12,9 @@ const RUNNING = 're-photoroom.cutoutRunning';
 const IDLE_MS = 20000;
 const megabytes = (name) => Math.round([...RUNTIME, ...MODELS[name].parts].reduce((n, p) => n + p.size, 0) / 1e6);
 
+/** The error of a photo that needs a model while the user does not want one yet. */
+export const NEEDS_MODEL = 'The cut-out needs a model. Try again when you are ready to download one.';
+
 const read = (k) => {
   try {
     return localStorage.getItem(k);
@@ -125,8 +128,9 @@ const request = (message, transfer = []) =>
     worker.postMessage(message, transfer);
   });
 
-async function detect(draw) {
-  if (!choice && !(await ask())) throw Object.assign(new Error('The cut-out needs a model. Try again when you are ready to download one.'), { declined: true });
+async function detect(draw, asked) {
+  if (!choice && !asked.declined) asked.declined = !(await ask());
+  if (!choice) throw Object.assign(new Error(NEEDS_MODEL), { declined: true }); // ui.js shows it as a hint, not as a failure
   clearTimeout(idle);
   const name = choice;
   const { side } = MODELS[name];
@@ -154,7 +158,7 @@ async function detect(draw) {
     if (name === 'small') throw new Error('The cut-out model could not run in this browser.');
     console.info('Large cut-out model failed, using the small one:', e.message);
     choice = 'small'; // for this visit only
-    return detect(draw);
+    return detect(draw, asked);
   } finally {
     working = null;
     mark();
@@ -165,9 +169,17 @@ async function detect(draw) {
 }
 
 let queue = Promise.resolve();
-/** draw(ctx, side) paints the photo stretched to a square. Resolves to { alpha, side, model }. */
-export function findSubject(draw) {
-  const job = queue.then(() => detect(draw));
+function inTurn(work) {
+  const job = queue.then(work);
   queue = job.catch(() => {});
   return job;
 }
+
+/**
+ * draw(ctx, side) paints the photo stretched to a square. Resolves to { alpha, side, model }.
+ * asked: { declined } is shared by photos for which the user should be asked for a model only once.
+ */
+export const findSubject = (draw, asked = {}) => inTurn(() => detect(draw, asked));
+
+/** Runs other heavy work while no cut-out model is in memory: phones cannot hold both. */
+export const withoutModel = (work) => inTurn(() => (stop(), work()));

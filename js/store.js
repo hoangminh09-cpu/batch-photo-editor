@@ -12,10 +12,12 @@ import {
   mimeForFormat,
   extForMime,
   acquireImage,
+  moveCutout,
   releaseCanvas,
 } from './imageproc.js';
+import { NEEDS_MODEL, withoutModel } from './matte.js';
 import { createZip, uniqueNames } from './zip.js';
-import { mergeProject, same } from './merge.js';
+import { mergeProject, same, VERSION_FIELDS } from './merge.js';
 
 export class CancelError extends Error {
   constructor() {
@@ -35,6 +37,15 @@ const CUTOUT_FIELDS = ['status', 'error', 'sourceDims', 'cutoutBlobId', 'cutoutB
 function takeCutout(item, from) {
   for (const k of CUTOUT_FIELDS) item[k] = deepClone(from[k]);
   delete item.recut;
+}
+
+const versionOf = (item) => deepClone(Object.fromEntries(VERSION_FIELDS.map((k) => [k, item[k] ?? null])));
+
+/** The cut-out that `now` has for the picture `item` shows; null if AI enhance replaced that picture meanwhile. */
+function cutoutFor(item, now) {
+  if (now?.sourceBlobId === item.sourceBlobId) return now;
+  const from = now?.enhance?.from;
+  return from?.sourceBlobId === item.sourceBlobId ? { ...from, status: 'ready', error: null } : null;
 }
 
 const TAB_LOCK = 're-photoroom-batch';
@@ -79,6 +90,9 @@ export class BatchStore extends EventTarget {
     this._tabs = typeof BroadcastChannel === 'undefined' ? null : new BroadcastChannel(TAB_LOCK);
     if (this._tabs) this._tabs.onmessage = (e) => e.data === this.project?.id && this.pullChanges();
     this._keptWhole = []; // ids of photos in which the model found no subject
+    this._asked = { declined: false }; // whether the user does not want to download a model now
+    this._run = null; // AI enhance at work: { done, failed, skipped, id, progress, rate }
+    this._held = false; // AI enhance has to wait
     this._thumbTimer = null;
     this.getBlob = (id) => this.blobs.get(id) || null;
     this.scheduleSave = debounce(async () => {
@@ -140,11 +154,14 @@ export class BatchStore extends EventTarget {
     this.blobs.set(id, blob);
     db.putBlob(id, blob).catch((e) => {
       console.warn('saving an image failed', e);
-      if (this._saveWarned) return;
+      if (!this._saveWarned && !this._notSaved) this._notice('danger', 'Photos could not be saved on this device. Export your work before closing the app.');
       this._saveWarned = true;
-      this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'danger', message: 'Photos could not be saved on this device. Export your work before closing the app.' } }));
     });
     return id;
+  }
+
+  _notice(type, message) {
+    this.dispatchEvent(new CustomEvent('notice', { detail: { type, message } }));
   }
 
   // ------------------------------------------------------------- persistence
@@ -202,6 +219,7 @@ export class BatchStore extends EventTarget {
       }
       if (gone) return this._deletedElsewhere(p.id);
       if (written) this._tabs?.postMessage(p.id);
+      this._notSaved = false;
       this.dispatchEvent(new CustomEvent('saved', { detail: { id: p.id } }));
     } catch (e) {
       if (written && this._saved.get(p.id) === written) {
@@ -209,6 +227,9 @@ export class BatchStore extends EventTarget {
         else this._saved.delete(p.id);
       }
       console.warn('persist failed', e);
+      if (!this._saveWarned && !this._notSaved) this._notice('danger', 'This batch could not be saved on this device. Export your work before closing the app.');
+      this._notSaved = true;
+      this.dispatchEvent(new CustomEvent('notsaved'));
     }
   }
 
@@ -272,6 +293,7 @@ export class BatchStore extends EventTarget {
     const ids = [project.defaultBackground?.blobId];
     for (const item of Object.values(project.items || {})) {
       ids.push(item.sourceBlobId, item.cutoutBlobId, item.doc?.background?.blobId, ...(item.doc?.layers || []).map((l) => l.blobId));
+      if (item.enhance?.from) ids.push(item.enhance.from.sourceBlobId, item.enhance.from.cutoutBlobId);
     }
     await Promise.all(
       [...new Set(ids)].filter((id) => id && !this.blobs.has(id)).map(async (id) => {
@@ -328,6 +350,7 @@ export class BatchStore extends EventTarget {
   }
 
   async createProject(name = 'Untitled batch') {
+    this._stopRun();
     if (this.project) await this.persist();
     const now = new Date().toISOString();
     this.project = {
@@ -354,6 +377,7 @@ export class BatchStore extends EventTarget {
   }
 
   async openProject(id) {
+    this._stopRun();
     if (this.project && this.project.id !== id) await this.persist();
     let rec = null;
     try {
@@ -434,6 +458,7 @@ export class BatchStore extends EventTarget {
   }
 
   closeProject({ save = true } = {}) {
+    this._stopRun();
     if (save && this.project) {
       // Flush immediately: the debounced save may not have fired yet.
       this.persist();
@@ -520,6 +545,7 @@ export class BatchStore extends EventTarget {
     this.project.thumbnail = thumbnail;
     this._dropMissing();
     this._resumeCutouts(items);
+    this._resumeEnhance(items);
     this.emit({ structure: true, selection: true, panel: true, history: true });
     this.scheduleSave();
     this.scheduleThumbnail();
@@ -532,7 +558,7 @@ export class BatchStore extends EventTarget {
    */
   _resumeCutouts(before = {}) {
     for (const item of Object.values(this.project.items)) {
-      const now = before[item.id];
+      const now = cutoutFor(item, before[item.id]);
       if (item.status === 'ready') {
         // Close-ups get theirs after the photo was already marked ready.
         if (!item.cutoutOk && now?.status === 'ready' && now.cutoutMethod === 'colour') takeCutout(item, now);
@@ -569,16 +595,7 @@ export class BatchStore extends EventTarget {
       this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'warning', message: `Only ${room} more photo${room === 1 ? '' : 's'} fit: the batch limit is ${MAX_ITEMS}.` } }));
     }
 
-    // Optional storage pressure check (best effort)
-    try {
-      const est = await db.storageEstimate();
-      const incoming = accepted.reduce((s, e) => s + (e.file.size || 0), 0);
-      if (est && est.quota && est.usage + incoming > est.quota * 0.9) {
-        this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'warning', message: 'Device storage is almost full — photos may not be saved locally.' } }));
-      }
-    } catch {
-      /* ignore */
-    }
+    await this._warnIfFull(accepted.reduce((s, e) => s + (e.file.size || 0), 0));
 
     const project = this.project;
     if (project?.id !== projectId) return { added: 0, skipped: raw.length }; // closed in the meantime
@@ -636,7 +653,18 @@ export class BatchStore extends EventTarget {
     return { added: created.length, skipped: raw.length - created.length };
   }
 
+  /** Best effort. incoming: bytes about to be saved. */
+  async _warnIfFull(incoming) {
+    try {
+      const est = await db.storageEstimate();
+      if (est?.quota && est.usage + incoming > est.quota * 0.9) this._notice('warning', 'Device storage is almost full — photos may not be saved locally.');
+    } catch {
+      /* ignore */
+    }
+  }
+
   _startCutout(itemId, ai = 'auto') {
+    this._asked.declined = false;
     if (this._jobs.has(itemId)) return;
     const pid = this.project.id;
     this._jobs.add(itemId);
@@ -663,6 +691,7 @@ export class BatchStore extends EventTarget {
             this._enqueue(() => this._cutCloseUps(ids));
           }
           this._pumpQueue();
+          this._pumpEnhance();
         });
     }
   }
@@ -676,7 +705,7 @@ export class BatchStore extends EventTarget {
       if (!srcBlob) throw new Error('missing source image');
       this.cutting.add(itemId);
       this.dispatchEvent(new CustomEvent('cutting', { detail: itemId }));
-      const res = await computeCutout(srcBlob, { ai }).finally(() => this.cutting.delete(itemId));
+      const res = await computeCutout(srcBlob, { ai, asked: this._asked }).finally(() => this.cutting.delete(itemId));
       this._jobs.delete(itemId);
       if (!this.project || this.project.id !== projectId) return;
       const live = this.project.items[itemId];
@@ -720,10 +749,10 @@ export class BatchStore extends EventTarget {
     item.cutoutMethod = res.method;
   }
 
-  /** Uses a cut-out made by hand; { whole: true } uses the whole photo. One undo step. */
-  setManualCutout(id, res) {
+  /** Uses a cut-out made by hand on this picture; { whole: true } uses the whole photo. One undo step. */
+  setManualCutout(id, res, sourceBlobId) {
     const item = this.project?.items[id];
-    if (item?.status !== 'ready') return false;
+    if (item?.status !== 'ready' || (sourceBlobId && item.sourceBlobId !== sourceBlobId)) return false;
     this.pushHistory();
     if (res.whole) Object.assign(item, { cutoutOk: false, cutoutBlobId: null, cutoutBox: null, cutoutCoverage: 0, cutoutMethod: 'manual' });
     else this._setCutout(item, res);
@@ -766,14 +795,19 @@ export class BatchStore extends EventTarget {
     if (whole) this.dispatchEvent(new CustomEvent('notice', { detail: { type: 'info', message: `${whole} photo${whole === 1 ? ' has' : 's have'} no clear background to remove, so the whole photo was kept.` } }));
   }
 
+  /** Photos that only failed for want of a model all try again together. Returns how many do. */
   retryItem(itemId) {
-    if (!this.project) return;
+    if (!this.project) return 0;
     const item = this.project.items[itemId];
-    if (!item) return;
-    item.status = 'processing';
-    item.error = null;
-    this.emit({ ids: [itemId] });
-    this._startCutout(itemId);
+    if (!item) return 0;
+    const items = item.error === NEEDS_MODEL ? this.allItemsInOrder().filter((i) => i.status === 'failed' && i.error === NEEDS_MODEL) : [item];
+    for (const i of items) {
+      i.status = 'processing';
+      i.error = null;
+    }
+    this.emit({ ids: items.map((i) => i.id) });
+    for (const i of items) this._startCutout(i.id);
+    return items.length;
   }
 
   /** Cuts the photos out again with the on-device model. One undo step. */
@@ -789,6 +823,311 @@ export class BatchStore extends EventTarget {
     this.emit({ ids: items.map((i) => i.id), history: true });
     for (const { id } of items) this._startCutout(id, 'always');
     return items.length;
+  }
+
+  // --------------------------------------------------------------- AI enhance
+  /*
+   * item.enhance is { state } and more:
+   *   queued  waits for its turn. large: also if it is large already. tries: how often it was started
+   *   failed  can be tried again
+   *   done    from: the version before, to go back to. cutoutBlobId: the cut-out as it was then moved over
+   * Like cut-outs, the work runs in the background, outside undo. It never runs beside a cut-out:
+   * phones cannot hold both models.
+   */
+
+  /** Queues photos as one undo step. Those already enhanced or without a cut-out result are left out. */
+  enhanceItems(ids, { large = false } = {}) {
+    const items = ids.map((id) => this.project?.items[id]).filter((i) => i && i.status !== 'failed' && !['queued', 'done'].includes(i.enhance?.state));
+    if (!items.length) return 0;
+    this.pushHistory();
+    for (const item of items) item.enhance = { state: 'queued', large };
+    this.touch();
+    this.emit({ history: true });
+    this.scheduleSave();
+    this._warnIfFull(items.reduce((n, i) => n + 2 * (this.blobs.get(i.sourceBlobId)?.size || 0), 0));
+    this.continueEnhance();
+    return items.length;
+  }
+
+  _queued() {
+    return this.allItemsInOrder().filter((i) => i.enhance?.state === 'queued');
+  }
+
+  /** For the progress bar; null when nothing is queued. left: seconds, once that can be told. */
+  get enhancing() {
+    const queued = this._queued();
+    const run = this._run;
+    if (!queued.length) return null;
+    if (!run) return { waiting: queued.length };
+    const before = run.done + run.failed + run.skipped;
+    const { done = 0, total = 0, download } = run.progress || {};
+    const others = queued.filter((i) => i.id !== run.id && i.sourceDims && run.tiles && (i.enhance.large || !run.isLarge(i.sourceDims.width, i.sourceDims.height)));
+    const tiles = others.reduce((n, i) => n + run.tiles(i.sourceDims.width, i.sourceDims.height), total - done);
+    return {
+      id: run.id,
+      held: this._held,
+      at: before + 1,
+      total: before + queued.length,
+      download: total ? undefined : download,
+      part: (before + (total ? done / total : 0)) / (before + queued.length),
+      left: run.rate ? run.rate * tiles : null,
+    };
+  }
+
+  /** The photo being enhanced right now. */
+  get enhancingId() {
+    return this._run?.id || null;
+  }
+
+  _tellEnhance() {
+    this.dispatchEvent(new CustomEvent('enhance'));
+  }
+
+  /** Starts or goes on with the queued photos. */
+  continueEnhance() {
+    this._run ||= { done: 0, failed: 0, skipped: 0, id: null, progress: null, rate: 0 };
+    this._tellEnhance();
+    this._pumpEnhance();
+  }
+
+  /** Drops what is still queued; finished photos stay enhanced. */
+  cancelEnhance() {
+    // Undo must not bring the queue back either.
+    for (const p of [this.project, ...this.past, ...this.future]) {
+      for (const item of Object.values(p?.items || {})) if (item.enhance?.state === 'queued') delete item.enhance;
+    }
+    this._endRun();
+    this.scheduleSave();
+  }
+
+  /** While something else needs the memory or the photos. The photo in work starts again later. */
+  holdEnhance(on) {
+    this._held = on;
+    if (on) this._interrupt();
+    this._tellEnhance();
+    this._pumpEnhance();
+  }
+
+  _interrupt() {
+    const { id } = this._run || {};
+    if (!id) return;
+    const { enhance } = this.project?.items[id] || {};
+    if (enhance?.state === 'queued') enhance.tries = Math.max(0, (enhance.tries || 0) - 1); // not its fault
+    this._run.id = null;
+    this._run.progress = null;
+    this._stopper.abort();
+    this.emit({ ids: [id] });
+  }
+
+  /** Leaves the queue as it is, to go on later. */
+  _stopRun() {
+    this._interrupt();
+    this._run = null;
+    this._tellEnhance();
+  }
+
+  _endRun() {
+    const { done = 0, failed = 0, skipped = 0 } = this._run || {};
+    this._stopRun();
+    if (done + failed + skipped) this.dispatchEvent(new CustomEvent('enhanced', { detail: { done, failed, skipped } }));
+  }
+
+  async _pumpEnhance() {
+    if (!this._run || !this.project || this._enhanceBusy || this._held || this._active || this._queue.length) return;
+    const queued = this._queued();
+    if (!queued.some((i) => i.status === 'ready')) {
+      for (const item of queued) delete item.enhance; // their cut-out failed
+      this._run.failed += queued.length;
+      if (queued.length) this.scheduleSave();
+      this._endRun();
+      return;
+    }
+    this._enhanceBusy = true;
+    try {
+      await withoutModel(() => this._enhanceSeries());
+    } catch (e) {
+      console.warn('enhance failed', e);
+      this._stopRun();
+      this._notice('danger', 'Enhance could not be loaded. Check your connection and try again.');
+    }
+    this._enhanceBusy = false;
+    this._pumpEnhance();
+  }
+
+  /** One photo after the other, until there are none left or something else needs the memory. */
+  async _enhanceSeries() {
+    const { isLarge, openBatchEnhancer, tileCount } = await import('./enhance-photos.js');
+    const enhancer = openBatchEnhancer();
+    const run = this._run;
+    let misses = 0; // in a row
+    try {
+      while (run && this._run === run && !this._held && !this._active && !this._queue.length) {
+        const item = this._queued().find((i) => i.status === 'ready');
+        if (!item) return;
+        Object.assign(run, { isLarge, tiles: tileCount });
+        const { id, sourceBlobId, cutoutBlobId, sourceDims } = item;
+        if (!item.enhance.large && sourceDims && isLarge(sourceDims.width, sourceDims.height)) {
+          delete item.enhance;
+          run.skipped++;
+          this.scheduleSave();
+          continue;
+        }
+        const fail = (live) => {
+          live.enhance = { state: 'failed' };
+          run.failed++;
+          this.scheduleSave();
+        };
+        // Phones close a page that runs out of memory. A photo that keeps doing this must not block the rest.
+        if (item.enhance.tries >= 3) {
+          fail(item);
+          continue;
+        }
+        item.enhance.tries = (item.enhance.tries || 0) + 1;
+        this.scheduleSave();
+
+        const stopper = (this._stopper = new AbortController());
+        Object.assign(run, { id, progress: null });
+        /** The photo, unless it was changed, deleted or taken back in the meantime. */
+        const live = () => {
+          const i = !stopper.signal.aborted && this.project?.items[id];
+          const same = i && i.status === 'ready' && i.enhance?.state === 'queued' && i.sourceBlobId === sourceBlobId && i.cutoutBlobId === cutoutBlobId;
+          if (!same && run.id === id) this._interrupt();
+          return same ? i : null;
+        };
+        this.dispatchEvent(new CustomEvent('enhancing', { detail: id }));
+        this._tellEnhance();
+        try {
+          const source = this.blobs.get(sourceBlobId);
+          const cutout = this.blobs.get(cutoutBlobId);
+          if (!source || (cutoutBlobId && !cutout)) throw new Error('missing image');
+          const res = await enhancer.run(source, cutout, (p) => {
+            if (!live()) return;
+            run.progress = p;
+            if (p.done && p.done < p.total) run.rate = p.left / (p.total - p.done);
+            this._tellEnhance();
+          }, stopper.signal);
+          const kept = await this._keep(res);
+          const now = live();
+          if (!now) continue;
+          this._useEnhanced(now, kept);
+          run.done++;
+          misses = 0;
+          this.scheduleSave();
+          this.scheduleThumbnail();
+        } catch (e) {
+          const now = live();
+          if (!now) continue;
+          console.warn('enhance failed', now.name, e);
+          if (e.offline || e.unsaved) {
+            this._notice('danger', e.message);
+            this._stopRun();
+            return;
+          }
+          fail(now);
+          if (++misses === 3) {
+            this._notice('danger', 'Enhance stopped, because it keeps failing on this device.');
+            this.cancelEnhance();
+            return;
+          }
+        }
+        if (run.id === id) Object.assign(run, { id: null, progress: null });
+        this.emit({ ids: [id] });
+        this._tellEnhance();
+      }
+    } finally {
+      enhancer.close();
+    }
+  }
+
+  /** Saves the images first: a project must not point to a photo that did not fit on the device. */
+  async _keep({ blob, dims, cut }) {
+    const save = async (b) => {
+      const id = uid('blob');
+      // If nothing can be saved here, the user already knows, and works in memory.
+      if (!this._saveWarned) {
+        await db.putBlob(id, b).catch((e) => {
+          console.warn('saving an image failed', e);
+          throw Object.assign(new Error('Enhance stopped, because the result could not be saved on this device.'), { unsaved: true });
+        });
+      }
+      this.blobs.set(id, b);
+      return id;
+    };
+    return { sourceBlobId: await save(blob), sourceDims: dims, cut: cut && { cutoutBlobId: await save(cut.blob), cutoutBox: cut.box, cutoutCoverage: cut.coverage } };
+  }
+
+  _useEnhanced(item, { cut, ...photo }) {
+    const from = item.enhance?.from || versionOf(item);
+    Object.assign(item, photo, cut);
+    item.enhance = { state: 'done', from, cutoutBlobId: item.cutoutBlobId };
+  }
+
+  /** The picture to enhance: always the original, as a second pass would only add to the first one's mistakes. */
+  originalId(item) {
+    return item.enhance?.from?.sourceBlobId || item.sourceBlobId;
+  }
+
+  /** Uses a photo enhanced by hand, made from the version with these images. One undo step. */
+  async setEnhanced(id, res, { sourceBlobId, cutoutBlobId }) {
+    const pid = this.project?.id;
+    const kept = await this._keep(res);
+    const item = this.project?.id === pid && this.project?.items[id];
+    if (item?.status !== 'ready' || item.sourceBlobId !== sourceBlobId || item.cutoutBlobId !== cutoutBlobId) return false;
+    this.pushHistory();
+    this._useEnhanced(item, kept);
+    this.emit({ ids: [id], panel: true, history: true });
+    this.scheduleSave();
+    this.scheduleThumbnail();
+    return true;
+  }
+
+  /** Back to the photos from before AI enhance. Cut-outs fixed since then are kept. One undo step. */
+  async revertEnhance(ids) {
+    const pid = this.project?.id;
+    const back = [];
+    for (const id of ids) {
+      const item = this.project?.items[id];
+      if (item?.status !== 'ready' || item.enhance?.state !== 'done') continue;
+      const { sourceBlobId, cutoutBlobId, cutoutMethod, enhance: { from, cutoutBlobId: moved } } = item;
+      let version = from;
+      if (cutoutBlobId !== moved) {
+        const cut = cutoutBlobId && (await moveCutout(this.blobs.get(from.sourceBlobId), this.blobs.get(cutoutBlobId)));
+        if (this.project?.id !== pid) return 0;
+        version = {
+          ...from, cutoutMethod,
+          ...(cut ? { cutoutBlobId: this.putBlob(cut.blob), cutoutBox: cut.box, cutoutOk: true, cutoutCoverage: cut.coverage } : { cutoutBlobId: null, cutoutBox: null, cutoutOk: false, cutoutCoverage: 0 }),
+        };
+      }
+      back.push({ id, sourceBlobId, cutoutBlobId, version });
+    }
+    const same = back.filter((b) => {
+      const item = this.project.items[b.id];
+      return item?.status === 'ready' && item.sourceBlobId === b.sourceBlobId && item.cutoutBlobId === b.cutoutBlobId;
+    });
+    if (!same.length) return 0;
+    this.pushHistory();
+    for (const { id, version } of same) {
+      Object.assign(this.project.items[id], deepClone(version));
+      delete this.project.items[id].enhance;
+    }
+    this.emit({ ids: same.map((b) => b.id), panel: true, history: true });
+    this.scheduleSave();
+    this.scheduleThumbnail();
+    return same.length;
+  }
+
+  /** After undo or redo: keeps photos that were finished since that copy was made. See _resumeCutouts(). */
+  _resumeEnhance(before = {}) {
+    for (const item of Object.values(this.project.items)) {
+      if (item.enhance?.state !== 'queued') continue;
+      const now = before[item.id];
+      const from = now?.enhance?.from;
+      if (from && from.sourceBlobId === item.sourceBlobId && from.cutoutBlobId === (item.cutoutBlobId ?? null)) Object.assign(item, versionOf(now), { enhance: deepClone(now.enhance) });
+      else if (now?.enhance?.state === 'failed') item.enhance = deepClone(now.enhance);
+    }
+    const doing = this._run?.id;
+    if (doing && this.project.items[doing]?.enhance?.state !== 'queued') this._interrupt();
+    this._pumpEnhance();
   }
 
   // ---------------------------------------------------------------- selection
@@ -1168,13 +1507,23 @@ export class BatchStore extends EventTarget {
   // -------------------------------------------------------------------- export
   async exportItems({ ids, folderName = 'batch', format = 'auto', upscale = 1, pack = 'zip' }, onProgress, shouldCancel) {
     if (!this.project) throw new Error('No open project');
-    const list = ids && ids.length ? ids.map((id) => this.project.items[id]).filter(Boolean) : this.allItemsInOrder();
+    const pid = this.project.id;
+    const list = ids && ids.length ? ids.filter((id) => this.project.items[id]) : this.allItemsInOrder().map((i) => i.id);
     if (!list.length) throw new Error('Nothing to export');
     const files = [];
     const total = list.length;
     for (let i = 0; i < total; i++) {
-      if (shouldCancel?.()) throw new CancelError();
-      const item = list[i];
+      // A photo that is still being cut out would come out with its old background.
+      for (;;) {
+        if (shouldCancel?.()) throw new CancelError();
+        if (this.project?.id !== pid) throw new Error('The batch was closed');
+        const waiting = this.project.items[list[i]];
+        if (waiting?.status !== 'processing') break;
+        onProgress?.({ phase: 'render', current: i, total, name: waiting.name, state: 'waiting' });
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      const item = this.project.items[list[i]];
+      if (!item) continue; // deleted in another tab
       onProgress?.({ phase: 'render', current: i, total, name: item.name, state: 'rendering' });
       try {
         const canvas = await renderItem(item, this.getBlob, { upscale: Math.max(1, Math.min(4, upscale || 1)) });
