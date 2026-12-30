@@ -110,6 +110,7 @@ async function start(tool, files) {
     const s = Math.min((ed.doc.w * 0.72) / l.w, (ed.doc.h * 0.72) / l.h);
     Object.assign(l, { w: l.w * s, h: l.h * s, x: ed.doc.w / 2, y: ed.doc.h / 2 });
     E.commit();
+    return true;
   };
   if (tool === 'remove') await E.removeBackground(photo());
   else if (tool === 'scenes') {
@@ -202,6 +203,7 @@ async function showEditor(doc, { isNew = false, tab = 'edit' } = {}) {
   document.body.dataset.view = 'editor';
   $('docName').value = doc.name;
   ui.scenes = [];
+  await E.hold(doc.id);
   await E.openDoc(doc);
   setTab(tab);
   setUrl(doc.id);
@@ -216,9 +218,15 @@ async function showHome() {
   await renderHome();
 }
 
+const OPEN_ELSEWHERE = 'This design is open in another tab. Close it there first.';
 async function openDesign(id) {
-  const rec = await sdb.get('designs', id).catch(() => null);
-  if (!rec) return false;
+  const free = await E.hold(id);
+  const rec = free && (await sdb.get('designs', id).catch(() => null));
+  if (!rec) {
+    E.letGo();
+    toast(free ? 'That design could not be opened' : OPEN_ELSEWHERE, 'danger', 5000);
+    return false;
+  }
   await showEditor(rec.doc);
   return true;
 }
@@ -280,9 +288,16 @@ async function renderHome() {
 }
 
 function designMenu(anchor, id) {
-  const update = async (fn) => {
-    const rec = await sdb.get('designs', id);
-    await fn(rec);
+  const update = async (fn, changes = true) => {
+    try {
+      if (changes && !(await E.hold(id))) throw new Error(OPEN_ELSEWHERE);
+      const rec = await sdb.get('designs', id);
+      if (rec) await fn(rec);
+    } catch (e) {
+      toast(e?.message || 'That did not work', 'danger', 5000);
+    } finally {
+      E.letGo();
+    }
     await renderHome();
   };
   openMenu(anchor, [
@@ -298,7 +313,7 @@ function designMenu(anchor, id) {
       copy.name = copy.doc.name = `${rec.name} copy`;
       copy.updatedAt = new Date().toISOString();
       await sdb.put('designs', copy);
-    }) },
+    }, false) },
     { label: 'Delete', icon: 'trash', danger: true, action: () => update(async (rec) => {
       if (await askConfirm('Delete design?', `“${rec.name}” will be removed from this device. This cannot be undone.`)) await sdb.remove('designs', id);
     }) },
@@ -480,7 +495,7 @@ function bind() {
       popTool(b);
       await runTool(d.tool);
     }
-    else if (d.open) (await openDesign(d.open)) || toast('That design could not be opened', 'danger');
+    else if (d.open) await openDesign(d.open);
     else if (d.dmenu) designMenu(b, d.dmenu);
     else if (d.bmenu) batchMenu(b, d.bmenu);
     else if (d.home === 'service') connectDialog();

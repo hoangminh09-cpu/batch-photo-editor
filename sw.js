@@ -1,5 +1,5 @@
 /* Offline support for the website: fresh files when online, cached ones when not. */
-const CACHE = 're-photoroom-v25';
+const CACHE = 're-photoroom-v26';
 const SHELL = [
   './', './batch.html', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
   ...['ai', 'app', 'backdrops', 'batches', 'db', 'draw', 'enhance-photos', 'export', 'fix-cutout', 'handoff', 'host', 'imageproc', 'layers', 'light', 'look', 'look-controls', 'matte', 'matte-models', 'matte-worker', 'menu', 'merge', 'model-loader', 'platform', 'render-item', 'rubber', 'sizes', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
@@ -7,7 +7,7 @@ const SHELL = [
 ];
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((url) => new Request(url, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (e) => {
@@ -31,7 +31,8 @@ self.addEventListener('fetch', (e) => {
   if (request.method !== 'GET' || new URL(request.url).origin !== location.origin) return;
   if (/\/models\/.*\.(wasm|onnx[.\d]*)$/.test(request.url)) return; // model-loader.js keeps these itself
   e.respondWith(
-    fetch(request)
+    // Asks the server whether the browser's own copy is still current, so a new page never gets old scripts.
+    fetch(request, { cache: 'no-cache' })
       .then((res) => {
         if (res.ok) {
           const copy = res.clone();

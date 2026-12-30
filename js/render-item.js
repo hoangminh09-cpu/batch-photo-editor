@@ -173,9 +173,19 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
   if (!srcBlob) throw new Error('Source image blob missing');
   const photo = await load(srcBlob, side);
   const original = doc.background?.type === 'original';
-  const cutBlob = !isWhole(doc) && item.cutoutBlobId && getBlob(item.cutoutBlobId);
+  /** A preview leaves out a picture that cannot be read. An export without it would be wrong, so that one fails. */
+  const loadPart = async (id, max = side) => {
+    try {
+      const blob = getBlob(id);
+      if (!blob) throw new Error('An image of this photo is missing');
+      return await load(blob, max);
+    } catch (e) {
+      if (!maxDim) throw e;
+      return null;
+    }
+  };
   // A "Product only" picture magnifies the cut-out, so it needs every pixel.
-  const cut = cutBlob ? await load(cutBlob, doc.outputSize?.type === 'subjectBox' ? 0 : side).catch(() => null) : null;
+  const cut = !isWhole(doc) && item.cutoutBlobId ? await loadPart(item.cutoutBlobId, doc.outputSize?.type === 'subjectBox' ? 0 : side) : null;
   const { w: outW, h: outH, layer, box } = layOut(item, photo, cut);
 
   let scale = upscale;
@@ -187,16 +197,16 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
   const ctx = canvas.getContext('2d');
   const devScale = cw / outW; // includes upscale and preview scaling
 
-  if (!original) await drawBackground(ctx, editorBackground(doc.background), cw, ch, (id) => getBlob(id) && load(getBlob(id), side));
+  if (!original) await drawBackground(ctx, editorBackground(doc.background), cw, ch, loadPart);
 
   const quality = !maxDim ? 900 : maxDim <= 480 ? 200 : 420;
   const own = { srcId: item.sourceBlobId, maskId: item.cutoutBlobId, photo };
-  if (doc.layers?.some((o) => o.own === 'cut') && item.cutoutBlobId) own.cut = cut || (await load(getBlob(item.cutoutBlobId), side).catch(() => null));
+  if (doc.layers?.some((o) => o.own === 'cut') && item.cutoutBlobId) own.cut = cut || (await loadPart(item.cutoutBlobId));
   const added = addedLayers(item, outW, outH, own).filter((o) => !o.hidden);
   const bitmaps = new Map();
   for (const id of added.flatMap((o) => [o.blobId, o.srcId, o.maskId])) {
-    if (!id || bitmaps.has(id) || !getBlob(id)) continue;
-    const image = await load(getBlob(id), side).catch(() => null);
+    if (!id || bitmaps.has(id)) continue;
+    const image = await loadPart(id);
     if (image) bitmaps.set(id, image);
   }
   await loadFonts(added);
@@ -217,7 +227,7 @@ async function composeItem(item, getBlob, { maxDim, upscale = 1 }, load) {
   if (l.fx.match && !original) l.fx.gain = matchGain(canvas);
   drawAdded(added.filter((o) => o.below));
   if (!doc.photo?.hidden) {
-    drawPhoto(ctx, l, { photo, cut, box, crop: !!doc.photo?.crop, gain: l.fx.adjust.light ? lightFor(cut ? cutBlob : srcBlob, cut || photo) : 1 }, devScale, {
+    drawPhoto(ctx, l, { photo, cut, box, crop: !!doc.photo?.crop, gain: l.fx.adjust.light ? lightFor(cut ? getBlob(item.cutoutBlobId) : srcBlob, cut || photo) : 1 }, devScale, {
       outW, outH, full: !maxDim, quality, oldShadow: cut && !doc.fx?.shadow ? doc.shadow : null,
     });
   }
@@ -231,7 +241,7 @@ async function drawBackground(ctx, bg, W, H, load) {
     fillBackground(ctx, bg, W, H);
     return;
   }
-  const img = await load(bg.blobId)?.catch(() => null);
+  const img = await load(bg.blobId);
   if (!img) return;
   if (isPlainBackdrop(bg)) {
     const s = Math.max(W / img.width, H / img.height);

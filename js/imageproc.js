@@ -81,21 +81,6 @@ export function defaultShapeLayer(shape = 'rectangle') {
   };
 }
 
-export function defaultImageLayer(blobId, aspect = 1) {
-  return {
-    id: 'lyr_' + Math.random().toString(36).slice(2, 10),
-    type: 'image',
-    name: 'Image',
-    blobId,
-    w: 0.25,
-    aspect: aspect || 1,
-    x: 0.5,
-    y: 0.5,
-    rot: 0,
-    opacity: 1,
-  };
-}
-
 async function decodeBitmap(blob) {
   try {
     return await createImageBitmap(blob);

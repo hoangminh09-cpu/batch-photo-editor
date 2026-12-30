@@ -9,13 +9,28 @@ function open() {
       for (const name of STORES) if (!req.result.objectStoreNames.contains(name)) req.result.createObjectStore(name, { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onerror = () => {
+      opening = null; // the next call tries again
+      reject(req.error);
+    };
   });
   return opening;
 }
 
+/** Starts a transaction. The browser can close the database at any time (iPhones do), so then it is opened again. */
+async function begin(store, mode) {
+  const db = await open();
+  try {
+    return db.transaction(store, mode);
+  } catch (e) {
+    if (e.name !== 'InvalidStateError') throw e;
+    opening = null;
+    return (await open()).transaction(store, mode);
+  }
+}
+
 async function run(store, mode, fn) {
-  const tx = (await open()).transaction(store, mode);
+  const tx = await begin(store, mode);
   const req = fn(tx.objectStore(store));
   return new Promise((resolve, reject) => {
     tx.oncomplete = () => resolve(req?.result);
@@ -48,8 +63,7 @@ export const sdb = {
   async collectGarbage(minAge = 864e5) {
     const [designs, templates, brand] = await Promise.all(['designs', 'templates', 'brand'].map((s) => this.all(s)));
     const used = JSON.stringify([designs.map((d) => d.doc), templates, brand]);
-    const db = await open();
-    const tx = db.transaction('blobs', 'readwrite');
+    const tx = await begin('blobs', 'readwrite');
     tx.objectStore('blobs').openCursor().onsuccess = (e) => {
       const cur = e.target.result;
       if (!cur) return;

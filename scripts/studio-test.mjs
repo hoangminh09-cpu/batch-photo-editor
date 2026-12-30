@@ -1033,6 +1033,81 @@ const scenarios = {
     return page;
   },
 
+  /** One design in two tabs, a database that closes, and a picture that is gone. */
+  async twoTabs() {
+    const page = await open();
+    await page.begin('animate', 7);
+    check((await page.doc()).bg.type === 'gradient', 'Animate should put a soft background behind the product');
+    await page.evaluate(() => window.__studio.E.flush());
+    const b = await page.context().newPage();
+    b.on('pageerror', (e) => page.errors.push(e.message));
+    await b.goto(page.url());
+    await b.waitForSelector('body[data-ready][data-view="home"]');
+    const refused = () => b.waitForFunction(() => {
+      const all = [...document.querySelectorAll('#toasts > *')].filter((t) => /open in another tab/.test(t.innerText));
+      all.forEach((t) => t.remove());
+      return all.length;
+    });
+    await refused();
+    await b.click('[data-open]');
+    await refused();
+    for (const item of ['Rename', 'Delete']) {
+      await b.click('[data-dmenu]');
+      await b.click(`.menu-item:has-text("${item}")`);
+      await refused();
+    }
+    await b.click('[data-dmenu]');
+    await b.click('.menu-item:has-text("Duplicate")');
+    await b.waitForFunction(() => document.querySelectorAll('[data-open]').length === 2);
+
+    // A reload keeps the design, and closing it lets the other tab have it.
+    await page.reload();
+    await page.waitForSelector('body[data-ready][data-view="editor"]');
+    const { id, name } = await page.doc();
+    await page.click('#btnHome');
+    await page.waitForSelector('body[data-view="home"]');
+    await b.click(`[data-open="${id}"]`);
+    await b.waitForSelector('body[data-view="editor"]');
+    await b.click('#btnHome');
+    await b.waitForSelector('body[data-view="home"]');
+    await b.click(`[data-dmenu="${id}"]`);
+    await b.click('.menu-item:has-text("Rename")');
+    await b.fill('.modal input', 'Renamed');
+    await b.keyboard.press('Enter');
+    await b.waitForFunction(() => [...document.querySelectorAll('.pc-name')].some((n) => n.textContent === 'Renamed'));
+    await page.click(`[data-open="${id}"]`);
+    await page.waitForSelector('body[data-view="editor"]');
+    check(name !== 'Renamed' && (await page.doc()).name === 'Renamed', 'the new name was lost');
+
+    // The browser closes the database: the next save must still work.
+    const saved = await page.evaluate(async (id) => {
+      const { sdb } = await import('./js/studio/db.js');
+      const { transaction } = IDBDatabase.prototype;
+      let conn;
+      IDBDatabase.prototype.transaction = function (...args) { conn = this; return transaction.apply(this, args); };
+      await sdb.get('designs', id);
+      IDBDatabase.prototype.transaction = transaction;
+      conn.close();
+      const { E, ed } = window.__studio;
+      ed.doc.bg = { type: 'color', color: '#ff0000' };
+      E.commit();
+      await E.flush();
+      const rec = await sdb.get('designs', id);
+      await sdb.remove('blobs', ed.doc.layers[0].maskId);
+      return rec.doc.bg.color;
+    }, id);
+    check(saved === '#ff0000', `not saved after the database closed: ${saved}`);
+
+    // Without its cut-out the photo would show its old background, so the export must fail.
+    await page.reload();
+    await page.waitForSelector('body[data-ready][data-view="editor"]');
+    await page.click('#btnExport');
+    await page.click('#exStart');
+    await page.waitForFunction(() => /Export failed: An image of this design is missing/.test(document.querySelector('#exStep').textContent));
+    page.errors = page.errors.filter((m) => !/Export failed/.test(m));
+    return page;
+  },
+
   /** The export window when things go differently: sharing, copying, cancelling, a batch that disappears. */
   async exportWays() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];

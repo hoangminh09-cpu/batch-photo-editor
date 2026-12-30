@@ -12,7 +12,7 @@ import { host } from '../host.js';
 import { fitText, layoutText } from '../layers.js';
 import { applyTemplate, mainSubject, photoLayer, resizeDoc, scaleLayer } from './model.js';
 import {
-  MAX_SIDE, blobToCanvas, canvasBlob, drawBackground, drawDoc, dropCaches, imageBlob, layerBitmap, loadImage, photoCanvas, preload, renderDoc, storeFile, storeImage, storeRetouched,
+  MAX_SIDE, blobToCanvas, canvasBlob, drawBackground, drawDoc, docBlobIds, dropCaches, imageBlob, layerBitmap, loadImage, photoCanvas, preload, renderDoc, storeFile, storeImage, storeRetouched,
 } from './render.js';
 import { madeFrom } from './in-batch.js';
 import { aiEnhance, cropTool, editCutout, retouch } from './tools.js';
@@ -63,6 +63,34 @@ export const undo = () => restore(past, future);
 export const redo = () => restore(future, past);
 
 /* ------------------------------------------------------- open and save */
+let held = null;
+/**
+ * Keeps a design to this tab, as saving writes all of it: a second tab would undo the changes of
+ * the first. Resolves to false if another tab has it. Waits a moment, as a reload lets go late.
+ */
+export function hold(id) {
+  if (held?.id === id) return held.got;
+  letGo();
+  if (!navigator.locks) return Promise.resolve(true);
+  const wait = new AbortController();
+  const mine = { id };
+  const done = new Promise((ok) => (mine.release = ok));
+  mine.got = new Promise((ok) => {
+    const timer = setTimeout(() => wait.abort(), 1000);
+    navigator.locks.request(`re-photoroom-design-${id}`, { signal: wait.signal }, () => {
+      clearTimeout(timer);
+      ok(true);
+      return done;
+    }).catch((e) => ok(e?.name !== 'AbortError')); // no locks here, such as in some private windows
+  });
+  held = mine;
+  return mine.got;
+}
+export function letGo() {
+  held?.release();
+  held = null;
+}
+
 export async function openDoc(doc) {
   ed.doc = doc;
   ed.sel = mainSubject(doc)?.id || null;
@@ -81,6 +109,7 @@ export async function closeDoc() {
   ed.doc = null;
   ed.sel = null;
   dropCaches();
+  letGo();
 }
 
 let saveElsewhere = null;
@@ -801,6 +830,8 @@ const autoFormat = () => (ed.doc.bg.type === 'transparent' ? 'png' : 'jpg');
 
 async function exportBlob({ format = 'png', scale = 1, quality = 92 } = {}) {
   const flat = format === 'jpg';
+  // The screen leaves out a picture that cannot be read. An export without it would be wrong, so that one fails.
+  await Promise.all(docBlobIds({ ...ed.doc, layers: ed.doc.layers.filter((l) => !l.hidden) }).map(loadImage));
   const c = await renderDoc(ed.doc, { scale, matte: flat ? '#ffffff' : null });
   const type = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[format];
   const blob = await canvasBlob(c, type, quality / 100);

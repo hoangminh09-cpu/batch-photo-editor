@@ -21,17 +21,16 @@ function dosDateTime(d = new Date()) {
 }
 
 export function uniqueNames(files) {
-  const used = new Map();
+  const used = new Set();
   return files.map((f) => {
-    let name = (f.name || 'file').replace(/^[\\/]+/, '');
+    const name = (f.name || 'file').replace(/^[\\/]+/, '');
     const dot = name.lastIndexOf('.');
     const base = dot > 0 ? name.slice(0, dot) : name;
     const ext = dot > 0 ? name.slice(dot) : '';
-    const key = name.toLowerCase();
-    const n = used.get(key) || 0;
-    used.set(key, n + 1);
-    if (n > 0) name = `${base} (${n + 1})${ext}`;
-    return { ...f, name };
+    let unique = name;
+    for (let n = 2; used.has(unique.toLowerCase()); n++) unique = `${base} (${n})${ext}`;
+    used.add(unique.toLowerCase());
+    return { ...f, name: unique };
   });
 }
 
@@ -40,10 +39,15 @@ export function uniqueNames(files) {
  * Returns a Blob with type application/zip.
  */
 export async function createZip(inputFiles, { onProgress } = {}) {
+  // Sizes and positions have 32 bits in this format. The 2000 bytes per file leave room for the headers.
+  if (inputFiles.reduce((sum, f) => sum + f.blob.size + 2000, 0) > 0xffffffff) {
+    throw new Error('These photos are too large for one ZIP file (4 GB). Export fewer photos at once.');
+  }
   const files = uniqueNames(inputFiles);
   const enc = new TextEncoder();
   const { time, date } = dosDateTime();
   const entries = [];
+  const parts = []; // each header, followed by its file
   let offset = 0;
 
   for (let i = 0; i < files.length; i++) {
@@ -67,7 +71,8 @@ export async function createZip(inputFiles, { onProgress } = {}) {
     lv.setUint16(28, 0, true);
     local.set(nameBytes, 30);
 
-    entries.push({ nameBytes, crc, size: data.length, offset, data: f.blob });
+    entries.push({ nameBytes, crc, size: data.length, offset });
+    parts.push(local, f.blob);
     offset += local.length + data.length;
     onProgress?.(i + 1, files.length);
   }
@@ -110,26 +115,6 @@ export async function createZip(inputFiles, { onProgress } = {}) {
   ev.setUint32(16, offset, true);
   ev.setUint16(20, 0, true);
 
-  // Local headers must be interleaved with file data in order.
-  const parts = [];
-  for (const e of entries) {
-    const nameBytes = e.nameBytes;
-    const local = new Uint8Array(30 + nameBytes.length);
-    const lv = new DataView(local.buffer);
-    lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true);
-    lv.setUint16(6, 0x0800, true);
-    lv.setUint16(8, 0, true);
-    lv.setUint16(10, time, true);
-    lv.setUint16(12, date, true);
-    lv.setUint32(14, e.crc, true);
-    lv.setUint32(18, e.size, true);
-    lv.setUint32(22, e.size, true);
-    lv.setUint16(26, nameBytes.length, true);
-    lv.setUint16(28, 0, true);
-    local.set(nameBytes, 30);
-    parts.push(local, e.data);
-  }
   parts.push(...centralParts, eocd);
   return new Blob(parts, { type: 'application/zip' });
 }

@@ -16,9 +16,24 @@ function openDB() {
       if (!db.objectStoreNames.contains('blobs')) db.createObjectStore('blobs', { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+    req.onerror = () => {
+      dbPromise = null; // the next call tries again
+      reject(req.error || new Error('Failed to open IndexedDB'));
+    };
   });
   return dbPromise;
+}
+
+/** Starts a transaction. The browser can close the database at any time (iPhones do), so then it is opened again. */
+async function begin(stores, mode) {
+  const conn = await openDB();
+  try {
+    return conn.transaction(stores, mode);
+  } catch (e) {
+    if (e.name !== 'InvalidStateError') throw e;
+    dbPromise = null;
+    return (await openDB()).transaction(stores, mode);
+  }
 }
 
 function txDone(tx) {
@@ -45,8 +60,7 @@ export const db = {
    * each other. change(old) returns the new record, or null to write nothing.
    */
   async updateProject(id, change) {
-    const conn = await openDB();
-    const tx = conn.transaction('projects', 'readwrite');
+    const tx = await begin('projects', 'readwrite');
     const done = txDone(tx);
     const store = tx.objectStore('projects');
     let failure = null;
@@ -65,22 +79,19 @@ export const db = {
   },
 
   async getProject(id) {
-    const conn = await openDB();
-    const tx = conn.transaction('projects', 'readonly');
+    const tx = await begin('projects', 'readonly');
     return reqResult(tx.objectStore('projects').get(id));
   },
 
   async listProjects() {
-    const conn = await openDB();
-    const tx = conn.transaction('projects', 'readonly');
+    const tx = await begin('projects', 'readonly');
     const all = await reqResult(tx.objectStore('projects').getAll());
     return (all || []).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   },
 
   /** Deletes a project and the images no other project uses. */
   async deleteProject(id) {
-    const conn = await openDB();
-    const tx = conn.transaction(['projects', 'blobs'], 'readwrite');
+    const tx = await begin(['projects', 'blobs'], 'readwrite');
     tx.objectStore('projects').getAll().onsuccess = (e) => {
       const all = e.target.result;
       const used = blobIdsIn(all.filter((p) => p.id !== id));
@@ -94,8 +105,7 @@ export const db = {
 
   /** Deletes images no project uses. Only safe while no tab is editing: undo steps are not stored. */
   async deleteUnusedBlobs() {
-    const conn = await openDB();
-    const tx = conn.transaction(['projects', 'blobs'], 'readwrite');
+    const tx = await begin(['projects', 'blobs'], 'readwrite');
     tx.objectStore('projects').getAll().onsuccess = (e) => {
       const used = blobIdsIn(e.target.result);
       const blobs = tx.objectStore('blobs');
@@ -107,9 +117,8 @@ export const db = {
   },
 
   async putBlob(id, blob) {
-    const conn = await openDB();
-    const put = (record) => {
-      const tx = conn.transaction('blobs', 'readwrite');
+    const put = async (record) => {
+      const tx = await begin('blobs', 'readwrite');
       tx.objectStore('blobs').put(record);
       return txDone(tx);
     };
@@ -122,8 +131,7 @@ export const db = {
   },
 
   async getBlob(id) {
-    const conn = await openDB();
-    const tx = conn.transaction('blobs', 'readonly');
+    const tx = await begin('blobs', 'readonly');
     const rec = await reqResult(tx.objectStore('blobs').get(id));
     if (rec?.buffer) return new Blob([rec.buffer], { type: rec.type });
     return rec?.blob || null;

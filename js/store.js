@@ -1,4 +1,4 @@
-import { uid, deepClone, debounce, escapeHtml } from './util.js';
+import { uid, deepClone, debounce } from './util.js';
 import { db } from './db.js';
 import { TAB_LOCK } from './batches.js';
 import {
@@ -475,10 +475,6 @@ export class BatchStore extends EventTarget {
     this.future = [];
     this.emit({ history: true });
     this.scheduleSave();
-  }
-
-  cancelTx() {
-    this._txSnapshot = null;
   }
 
   canUndo() {
@@ -1303,25 +1299,6 @@ export class BatchStore extends EventTarget {
     this.scheduleSave();
   }
 
-  moveItem(itemId, targetSectionId, targetIndex) {
-    if (!this.project || !this.project.items[itemId]) return;
-    const from = this.project.sections.find((s) => s.itemIds.includes(itemId));
-    const to = this.project.sections.find((s) => s.id === targetSectionId);
-    if (!from || !to) return;
-    if (from === to && from.itemIds.indexOf(itemId) === targetIndex) return;
-    this.pushHistory();
-    const oldIdx = from.itemIds.indexOf(itemId);
-    from.itemIds.splice(oldIdx, 1);
-    let insertAt = targetIndex;
-    if (from === to && oldIdx < targetIndex) insertAt = targetIndex - 1;
-    insertAt = Math.max(0, Math.min(to.itemIds.length, insertAt));
-    to.itemIds.splice(insertAt, 0, itemId);
-    this.project.items[itemId].sectionId = to.id;
-    this.touch();
-    this.emit({ structure: true, history: true });
-    this.scheduleSave();
-  }
-
   // ----------------------------------------------------------------- doc edit
   updateSelectedDocs(mutator, { history = true, panel = false } = {}) {
     if (!this.project) return;
@@ -1571,8 +1548,4 @@ export class BatchStore extends EventTarget {
     });
     return { files: [{ name: `${name}.zip`, blob: zipBlob }], name, count: files.length, failed, total };
   }
-}
-
-export function displayItemName(name) {
-  return escapeHtml(name || 'Untitled');
 }

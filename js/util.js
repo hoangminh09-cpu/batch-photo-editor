@@ -13,8 +13,6 @@ export const debounce = (fn, ms) => {
 
 export const deepClone = (o) => (o === undefined ? o : JSON.parse(JSON.stringify(o)));
 
-export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-
 /** Fades an element out (.leaving in the CSS), then removes it. It takes no taps or focus meanwhile. */
 export function leave(el) {
   el.inert = true;
@@ -46,13 +44,6 @@ export function downloadBlob(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-export function formatBytes(n) {
-  if (!Number.isFinite(n)) return '';
-  if (n < 1024) return `${n} B`;
-  if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
-  return `${(n / 1024 / 1024).toFixed(1)} MB`;
-}
-
 export function timeAgo(iso) {
   const t = Date.parse(iso || '') || 0;
   const s = Math.max(0, (Date.now() - t) / 1000);
@@ -76,10 +67,6 @@ export function hexToRgba(hex, alpha = 1) {
 export function rgbaToHex(rgba = [0, 0, 0, 1]) {
   const [r, g, b] = rgba;
   return '#' + [r, g, b].map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join('');
-}
-
-export function rgbaToCss(rgba = [0, 0, 0, 1]) {
-  return `rgba(${rgba[0]},${rgba[1]},${rgba[2]},${rgba[3] ?? 1})`;
 }
 
 export const ICONS = {
@@ -116,7 +103,6 @@ export const ICONS = {
   shadow: '<circle cx="12" cy="10" r="5"/><ellipse cx="12" cy="19" rx="8" ry="2.2"/>',
   layout: '<rect x="3" y="3" width="18" height="18" rx="2"/><rect x="8" y="8" width="8" height="8" rx="1"/>',
   upload: '<path d="M12 16V4"/><path d="m7 9 5-5 5 5"/><path d="M5 20h14"/>',
-  folderOpen: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v1H3z"/><path d="M3 10h18l-2 9a2 2 0 0 1-2 1.6H6A2 2 0 0 1 4 19z"/>',
   rotate: '<path d="M20 11a8 8 0 1 0-2.3 6.3"/><path d="M20 4v7h-7"/>',
   flip: '<path d="M12 3v18"/><path d="M8 7 4 12l4 5zM16 7l4 5-4 5z"/>',
   home: '<path d="m3 11 9-8 9 8"/><path d="M5 9.5V20h5v-6h4v6h5V9.5"/>',

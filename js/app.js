@@ -2,6 +2,7 @@ import { BatchStore } from './store.js';
 import { db } from './db.js';
 import { openExport } from './export.js';
 import {
+  MAX_EXPORT_SIDE,
   MAX_ITEMS,
   BG_PRESETS,
   defaultTextLayer,
@@ -992,10 +993,11 @@ function layoutTabHtml(item, doc) {
   const customW = os.type === 'custom' ? os.width : dims.width;
   const customH = os.type === 'custom' ? os.height : dims.height;
   const box = item.cutoutBox && item.sourceDims ? subjectBoxSize(item) : null;
+  const fits = Math.min(1, MAX_EXPORT_SIDE / Math.max(dims.width, dims.height));
   const sizeHint =
     os.type === 'subjectBox'
       ? `Cropped to the product: ${box ? `${box.width} × ${box.height} px` : 'ready when the cut-out is done'}.`
-      : `Each photo keeps its own size: ${dims.width} × ${dims.height} px here.`;
+      : `Each photo keeps its own size${fits < 1 ? `, up to ${MAX_EXPORT_SIDE} px` : ''}: ${Math.round(dims.width * fits)} × ${Math.round(dims.height * fits)} px here.`;
   return `<div class="panel-section">
       <div class="panel-title">${svgIcon('expand', 14)} Resize</div>
       <div class="seg" style="margin-bottom:10px">
@@ -1006,9 +1008,9 @@ function layoutTabHtml(item, doc) {
       ${
         os.type === 'custom'
           ? `<div class="input-row">
-              <input class="input" id="outW" type="number" min="64" max="8192" step="1" value="${Math.round(customW)}" aria-label="Output width">
+              <input class="input" id="outW" type="number" min="64" max="${MAX_EXPORT_SIDE}" step="1" value="${Math.round(customW)}" aria-label="Output width">
               <span class="input-suffix">×</span>
-              <input class="input" id="outH" type="number" min="64" max="8192" step="1" value="${Math.round(customH)}" aria-label="Output height">
+              <input class="input" id="outH" type="number" min="64" max="${MAX_EXPORT_SIDE}" step="1" value="${Math.round(customH)}" aria-label="Output height">
               <span class="input-suffix">px</span>
             </div>`
           : `<p class="hint" style="margin-top:0">${sizeHint}</p>`
@@ -1043,25 +1045,7 @@ function layoutTabHtml(item, doc) {
     </div>`;
 }
 
-function bindDocRange(body, id, apply, fmt) {
-  const el = body.querySelector('#' + id);
-  if (!el) return;
-  const out = body.querySelector('#' + id + 'Val');
-  const show = () => {
-    if (out) out.textContent = fmt(+el.value);
-  };
-  show();
-  el.addEventListener('input', () => {
-    store.beginTx();
-    apply(+el.value);
-    show();
-  });
-  el.addEventListener('change', () => {
-    if (store._txSnapshot) store.endTx();
-  });
-}
-
-function bindActiveRange(body, id, apply, fmt) {
+function bindRange(body, id, apply, fmt) {
   const el = body.querySelector('#' + id);
   if (!el) return;
   const out = body.querySelector('#' + id + 'Val');
@@ -1080,7 +1064,7 @@ function bindActiveRange(body, id, apply, fmt) {
 }
 
 function bindLayoutTab(body) {
-  bindDocRange(
+  bindRange(
     body,
     'plInset',
     (v) =>
@@ -1093,7 +1077,7 @@ function bindLayoutTab(body) {
       ),
     (v) => `${v}%`,
   );
-  bindDocRange(
+  bindRange(
     body,
     'plRot',
     (v) =>
@@ -1109,8 +1093,8 @@ function bindLayoutTab(body) {
   const outH = body.querySelector('#outH');
   if (outW && outH) {
     const applySize = () => {
-      const w = clamp(Math.round(+outW.value || 0), 64, 8192);
-      const h = clamp(Math.round(+outH.value || 0), 64, 8192);
+      const w = clamp(Math.round(+outW.value || 0), 64, MAX_EXPORT_SIDE);
+      const h = clamp(Math.round(+outH.value || 0), 64, MAX_EXPORT_SIDE);
       outW.value = w;
       outH.value = h;
       store.updateSelectedDocs((doc) => {
@@ -1267,18 +1251,18 @@ function bindLayersTab(body) {
   const font = body.querySelector('#lyFont');
   if (font) font.addEventListener('change', () => store.updateActiveLayer({ font: font.value }));
 
-  bindActiveRange(body, 'lySize', (v) => store.updateActiveLayer({ size: v }, { history: false }), (v) => `${(v * 100).toFixed(1)}%`);
-  bindActiveRange(body, 'lySpacing', (v) => store.updateActiveLayer({ letterSpacing: v }, { history: false }), (v) => `${v.toFixed(2)}em`);
-  bindActiveRange(body, 'lyLineHeight', (v) => store.updateActiveLayer({ lineHeight: v }, { history: false }), (v) => v.toFixed(2));
-  bindActiveRange(body, 'lyW', (v) => store.updateActiveLayer({ w: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
-  bindActiveRange(body, 'lyH', (v) => store.updateActiveLayer({ h: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
-  bindActiveRange(body, 'lyRadius', (v) => store.updateActiveLayer({ radius: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
-  bindActiveRange(body, 'lyPoints', (v) => store.updateActiveLayer({ points: v }, { history: false }), (v) => `${v}`);
-  bindActiveRange(body, 'lyInner', (v) => store.updateActiveLayer({ innerRatio: v }, { history: false }), (v) => v.toFixed(2));
-  bindActiveRange(body, 'lyX', (v) => store.updateActiveLayer({ x: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
-  bindActiveRange(body, 'lyY', (v) => store.updateActiveLayer({ y: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
-  bindActiveRange(body, 'lyRot', (v) => store.updateActiveLayer({ rot: v }, { history: false }), (v) => `${v}°`);
-  bindActiveRange(body, 'lyOpacity', (v) => store.updateActiveLayer({ opacity: store.activeLayer.design ? v * 100 : v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindRange(body, 'lySize', (v) => store.updateActiveLayer({ size: v }, { history: false }), (v) => `${(v * 100).toFixed(1)}%`);
+  bindRange(body, 'lySpacing', (v) => store.updateActiveLayer({ letterSpacing: v }, { history: false }), (v) => `${v.toFixed(2)}em`);
+  bindRange(body, 'lyLineHeight', (v) => store.updateActiveLayer({ lineHeight: v }, { history: false }), (v) => v.toFixed(2));
+  bindRange(body, 'lyW', (v) => store.updateActiveLayer({ w: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindRange(body, 'lyH', (v) => store.updateActiveLayer({ h: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindRange(body, 'lyRadius', (v) => store.updateActiveLayer({ radius: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindRange(body, 'lyPoints', (v) => store.updateActiveLayer({ points: v }, { history: false }), (v) => `${v}`);
+  bindRange(body, 'lyInner', (v) => store.updateActiveLayer({ innerRatio: v }, { history: false }), (v) => v.toFixed(2));
+  bindRange(body, 'lyX', (v) => store.updateActiveLayer({ x: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindRange(body, 'lyY', (v) => store.updateActiveLayer({ y: v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
+  bindRange(body, 'lyRot', (v) => store.updateActiveLayer({ rot: v }, { history: false }), (v) => `${v}°`);
+  bindRange(body, 'lyOpacity', (v) => store.updateActiveLayer({ opacity: store.activeLayer.design ? v * 100 : v }, { history: false }), (v) => `${Math.round(v * 100)}%`);
 
   bindActiveColor(body, 'lyColor', (v) => store.updateActiveLayer({ color: v }, { history: false }));
   bindActiveColor(body, 'lyFill', (v) => store.updateActiveLayer({ fill: v }, { history: false }));

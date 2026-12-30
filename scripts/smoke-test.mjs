@@ -10,20 +10,21 @@ import { extname, join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { chromium, devices, webkit } from 'playwright-core';
 import { topEdge } from './top-edge.js';
+import { createZip, uniqueNames } from '../js/zip.js';
 
 const SHOTS = process.env.SHOTS_DIR;
 if (SHOTS) await mkdir(SHOTS, { recursive: true });
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
 const PHOTOS = '/scripts/test-photos.js';
-const serve = (root) =>
+const serve = (root, { headers = {}, change = (path, body) => body } = {}) =>
   new Promise((ok) => {
     const s = createServer(async (req, res) => {
       const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
       try {
         // The test photos are not part of the built apps.
         const file = path === PHOTOS ? join(resolve('.'), path) : join(resolve(root), path === '/' ? 'index.html' : path);
-        const body = await readFile(file);
-        res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream' }).end(body);
+        const body = change(path, await readFile(file));
+        res.writeHead(200, { 'content-type': TYPES[extname(file)] || 'application/octet-stream', ...headers }).end(body);
       } catch {
         res.writeHead(404).end();
       }
@@ -63,10 +64,60 @@ const slide = (page, path, v) => page.locator(`[data-p="${path}"]`).evaluate((el
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
 }, v);
+/** Closes the database behind the app's back, as iPhones do. The next save must still work. */
+const loseDatabase = (page) => page.evaluate(async () => {
+  const { db } = await import('./js/db.js');
+  const { transaction } = IDBDatabase.prototype;
+  let conn;
+  IDBDatabase.prototype.transaction = function (...args) { conn = this; return transaction.apply(this, args); };
+  await db.listProjects();
+  IDBDatabase.prototype.transaction = transaction;
+  conn.close();
+});
 const phone = { ...devices['Pixel 7'], defaultBrowserType: undefined };
 delete phone.defaultBrowserType;
 
 const scenarios = {
+  /** Names that already have a number, and more than the format can hold. */
+  async zip() {
+    const names = (list) => uniqueNames(list.map((name) => ({ name }))).map((f) => f.name);
+    for (const list of [['a.jpg', 'a.jpg', 'a (2).jpg'], ['a (2).jpg', 'a.jpg', 'A.jpg', 'a.jpg'], ['a', 'a', '']]) {
+      const got = names(list);
+      check(new Set(got.map((n) => n.toLowerCase())).size === list.length, `two files with one name: ${got}`);
+    }
+    check(names(['a.jpg', 'a.jpg', 'b.jpg']).join() === 'a.jpg,a (2).jpg,b.jpg', 'plain copies should be numbered');
+    const u8 = new Uint8Array(await (await createZip([{ name: 'x.txt', blob: new Blob(['one']) }, { name: 'x.txt', blob: new Blob(['three']) }])).arrayBuffer());
+    const v = new DataView(u8.buffer);
+    const text = (at, n) => new TextDecoder().decode(u8.subarray(at, at + n));
+    let at = v.getUint32(u8.length - 6, true);
+    const read = [];
+    for (let i = v.getUint16(u8.length - 12, true); i > 0; i--) {
+      const [size, len, local] = [v.getUint32(at + 24, true), v.getUint16(at + 28, true), v.getUint32(at + 42, true)];
+      read.push(`${text(at + 46, len)}=${text(local + 30 + v.getUint16(local + 26, true), size)}`);
+      at += 46 + len;
+    }
+    check(read.join() === 'x.txt=one,x (2).txt=three', `the ZIP holds ${read}`);
+    const big = { name: 'big.png', blob: { size: 2.2e9, arrayBuffer: () => { throw new Error('should not start'); } } };
+    const error = await createZip([big, big]).catch((e) => e.message);
+    check(/4 GB/.test(error), `a ZIP over 4 GB: ${error}`);
+    console.log('ok    zip');
+  },
+
+  /** A new version arrives while the browser still trusts its copies of the old files. */
+  async update() {
+    let release = 1;
+    const site = await serve('.', { headers: { 'cache-control': 'max-age=600' }, change: (path, body) => (path === '/js/util.js' ? `${body}\nglobalThis.release = ${release};` : body) });
+    const page = await open({}, { url: site.url });
+    await page.waitForFunction(() => navigator.serviceWorker.controller);
+    release = 2;
+    await page.reload();
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    const got = await page.evaluate(() => globalThis.release);
+    site.close();
+    check(got === 2, 'the new page runs with an old script');
+    return page;
+  },
+
   async portrait() {
     const page = await open(phone);
     await page.shot('1-empty');
@@ -380,6 +431,7 @@ const scenarios = {
       return p && { rev: p.rev, names: p.state.sections.flatMap((s) => s.itemIds).map((id) => p.state.items[id].name) };
     });
 
+    await loseDatabase(b);
     // An idle tab must not write its old copy.
     await b.evaluate(() => { const { store } = window.__rePhotoroom; store.renameItem(store.allItemsInOrder()[0].id, 'FROM B'); return store.flush(); });
     await a.evaluate(() => window.__rePhotoroom.store.flush());
@@ -779,8 +831,22 @@ const scenarios = {
       const jpg = await run('jpg');
       const png = await run('png');
       store.setOutputSize({ type: 'subjectBox' });
-      return { jpg, png, box: await run('png'), hint: subjectBoxSize(store.allItemsInOrder()[0]) };
+      const box = await run('png');
+      // Without its cut-out or background the photo would come out wrong, so it must count as failed.
+      const item = store.allItemsInOrder()[0];
+      const broken = [];
+      const attempt = async (name) => broken.push(`${name}: ${await store.exportItems({ pack: 'images' }).then(() => 'exported', () => 'failed')}`);
+      const cut = store.getBlob(item.cutoutBlobId);
+      store.blobs.set(item.cutoutBlobId, new Blob(['broken'], { type: 'image/png' }));
+      await attempt('broken cut-out');
+      store.blobs.delete(item.cutoutBlobId);
+      await attempt('missing cut-out');
+      store.blobs.set(item.cutoutBlobId, cut);
+      store.applyBackground({ type: 'image', blobId: 'blob_gone' });
+      await attempt('missing background');
+      return { jpg, png, box, broken: broken.join(), hint: subjectBoxSize(item) };
     });
+    check(r.broken === 'broken cut-out: failed,missing cut-out: failed,missing background: failed', r.broken);
     check(r.jpg.type === 'image/jpeg' && r.jpg.corner.join() === '255,255,255,255', `JPG background should be white: ${r.jpg.corner}`);
     check(r.png.corner[3] === 0, 'PNG background should stay transparent');
     check(r.png.size.join() === '4000,3000' && r.png.stripes > 45, `fine detail was lost in the export: ${JSON.stringify(r.png)}`);
@@ -1136,6 +1202,11 @@ const scenarios = {
     const sizes = await page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().slice(0, 3).map(({ doc: { outputSize: o } }) => (o.type === 'custom' ? `${o.width}x${o.height}` : o.type)));
     check(sizes.join() === '2000x2000,2000x2000,1512x1512', `sizes: ${sizes}`);
     check((await page.inputValue('#outW')) === '2000', 'the chosen size should show under Custom');
+    await page.fill('#outW', '8192');
+    await page.locator('#outW').blur();
+    check((await page.inputValue('#outW')) === '4096', 'a size should not go past what the export delivers');
+    await page.fill('#outW', '2000');
+    await page.locator('#outW').blur();
     await page.tap('[data-insp="size-list"]');
     check((await page.locator('.size-row.active').innerText()).startsWith('Amazon'), 'the current size should be marked');
     await page.evaluate(() => window.__rePhotoroom.goBack());
