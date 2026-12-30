@@ -189,8 +189,8 @@ const scenarios = {
       const send = (type, y) => touch.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 120, y }] });
       await send('touchStart', sheet.y + 24);
       for (let i = 1; i <= 8; i++) await send('touchMove', sheet.y + 24 + (by * i) / 8);
+      await page.waitForTimeout(150); // held still, so the last move is drawn and it is not a flick
       const moved = (await page.locator('.inspector').boundingBox()).y - sheet.y;
-      await page.waitForTimeout(150); // held still, so not a flick
       await send('touchEnd');
       return Math.round(moved);
     };
