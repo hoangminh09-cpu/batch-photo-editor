@@ -3,7 +3,7 @@ const CACHE = 're-photoroom-v24';
 const SHELL = [
   './', './batch.html', './studio.html', './styles.css', './studio.css', './tool.css', './manifest.webmanifest', './icons/icon-192.png', './models/ort.wasm.bundle.min.js',
   ...['latin', 'latin-ext', 'vietnamese'].map((n) => `./fonts/archivo-${n}.woff2`),
-  ...['ai', 'app', 'backdrops', 'db', 'draw', 'enhance-photos', 'fix-cutout', 'handoff', 'host', 'imageproc', 'layers', 'light', 'look', 'look-controls', 'matte', 'matte-models', 'matte-worker', 'menu', 'merge', 'model-loader', 'platform', 'render-item', 'rubber', 'sizes', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
+  ...['ai', 'app', 'backdrops', 'batches', 'db', 'draw', 'enhance-photos', 'export', 'fix-cutout', 'handoff', 'host', 'imageproc', 'layers', 'light', 'look', 'look-controls', 'matte', 'matte-models', 'matte-worker', 'menu', 'merge', 'model-loader', 'platform', 'render-item', 'rubber', 'sizes', 'store', 'util', 'zip'].map((n) => `./js/${n}.js`),
   ...['ai-service', 'ai-worker', 'db', 'editor', 'enhance', 'enhance-worker', 'fx', 'in-batch', 'inpaint-worker', 'main', 'model', 'panels', 'picker', 'picker-worker', 'render', 'tools', 'ui', 'video'].map((n) => `./js/studio/${n}.js`),
 ];
 

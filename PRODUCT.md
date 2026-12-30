@@ -25,8 +25,8 @@ The editing runs on the user's own device. Photos are not uploaded, there is no 
 ## Operating Context
 
 - **One photo:** the home screen (`index.html`) opens the photo editor through Choose photo, Take photo or a tool shortcut.
-- **Many photos:** Batch (`batch.html`) takes up to 250 photos per project. The user styles one, applies its look to the rest and exports a ZIP.
-- **Between the two:** a Batch photo can be opened as a copy in the photo editor.
+- **Many photos:** Batch (`batch.html`) takes up to 250 photos per batch. The user styles one, applies its look to the rest and exports a ZIP.
+- **Between the two:** a Batch photo opens in the photo editor and saves back into the batch, or is copied to a design of its own. The home screen lists designs and batches together.
 - **Where it runs:** phone and computer browsers, or installed to the home screen. Capacitor shells wrap the same code for Android and iOS.
 - **Where images go next:** marketplaces and social sites. The size list has 57 ready-made sizes.
 
@@ -39,7 +39,7 @@ The editing runs on the user's own device. Photos are not uploaded, there is no 
 
 **Current facts (open to change)**
 - The website is plain HTML, CSS and JavaScript modules with no build step, hosted as static files. Node tooling is used for the native shells, checks and icons.
-- Projects are saved in the browser's IndexedDB. Clearing site data deletes them, and there is no sync between devices.
+- Designs and batches are saved in the browser's IndexedDB. Clearing site data deletes them, and there is no sync between devices.
 - Photos without a plain backdrop need a one-time model download: Best (107 MB) or Basic (19 MB). Each photo then takes several seconds.
 - The offline "AI backgrounds" are scenes painted from the prompt and a seed, not made by an image model.
 - The optional AI service (virtual model, flat lay, described edits and similar) has only been tested against a stand-in server.
@@ -51,7 +51,7 @@ The editing runs on the user's own device. Photos are not uploaded, there is no 
 
 **Not included:** accounts, teams, comments, cloud sync, marketplace publishing, billing.
 
-**Terminology:** Batch, photo editor, cut-out, Fix cut-out, Redo cut-out, look (Copy look, Apply to all), section, project, design.
+**Terminology:** Batch, photo editor, cut-out, Fix cut-out, Redo cut-out, look (Copy look, Apply to all), section, design.
 
 **Undecided**
 - Whether to keep the name re:Photoroom for a public release. It refers to Photoroom, an unrelated company.

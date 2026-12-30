@@ -989,10 +989,12 @@ const scenarios = {
     await page.begin('shadows', 7);
     for (const [format, magic] of [['png', '89504e47'], ['jpg', 'ffd8ff'], ['webp', '52494646']]) {
       await page.click('#btnExport');
-      await page.selectOption('#xFormat', format);
-      await page.selectOption('#xScale', '2');
-      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('[data-x="save"]')]);
-      check(dl.suggestedFilename().endsWith(`.${format}`), `bad name ${dl.suggestedFilename()}`);
+      if (format === 'png') check((await page.innerText('#exFormat option')) === 'Auto (JPG)', 'Auto should say which format it takes');
+      await page.selectOption('#exFormat', format);
+      await page.selectOption('#exUpscale', '2');
+      await page.fill('#exName', 'My: file');
+      const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#exStart')]);
+      check(dl.suggestedFilename() === `My- file.${format}`, `bad name ${dl.suggestedFilename()}`);
       check((await readFile(await dl.path())).toString('hex').startsWith(magic), `${format} file has the wrong type`);
       await page.waitForSelector('.modal', { state: 'detached' });
     }
@@ -1028,6 +1030,63 @@ const scenarios = {
     await page.reload();
     await page.waitForSelector('body[data-ready]');
     check(JSON.stringify(await page.doc()) === JSON.stringify(doc), 'the design changed after reopening');
+    return page;
+  },
+
+  /** The export window when things go differently: sharing, copying, cancelling, a batch that disappears. */
+  async exportWays() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open({ ...pixel, permissions: ['clipboard-read', 'clipboard-write'] });
+    await page.evaluate(() => {
+      window.shares = [];
+      window.answers = ['AbortError', 'NotAllowedError', null];
+      navigator.canShare = () => true;
+      navigator.share = async ({ files }) => {
+        const no = window.answers.shift();
+        if (no) throw new DOMException('no', no);
+        window.shares.push(files.map((f) => f.name).join());
+      };
+    });
+    await page.begin('open', 1);
+    await page.tap('#btnExport');
+    await page.tap('[data-ex="share"]');
+    await page.waitForFunction(() => document.querySelector('#exStep').textContent === 'Not shared');
+    await page.tap('[data-ex="share"]'); // too long after the tap, so it asks for another one
+    await page.tap('#rdShare');
+    await page.waitForFunction(() => document.querySelector('#rdStatus').textContent === 'Shared.');
+    check(/^[^,]+\.jpg$/.test((await page.evaluate(() => window.shares)).join('|')), 'one JPG should be shared');
+    await page.tap('#rdDone');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.tap('#btnExport');
+    await page.tap('[data-ex="copy"]');
+    await page.waitForFunction(() => /Copied/.test(document.querySelector('#toasts').innerText));
+    check((await page.evaluate(async () => (await navigator.clipboard.read())[0].types.join())) === 'image/png', 'a PNG should be on the clipboard');
+
+    await page.goto(`${base}/batch.html?new`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    await page.evaluate(async () => {
+      const { store } = window.__rePhotoroom;
+      await store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(3));
+      while (store.allItemsInOrder().some((i) => i.status !== 'ready')) await new Promise((r) => setTimeout(r, 50));
+      store.allItemsInOrder()[1].status = 'processing'; // the export waits for this one
+      await store.flush();
+    });
+    const start = async () => {
+      await page.tap('[data-tabbar="export"]');
+      await page.tap('#exStart');
+      await page.waitForFunction(() => /^Waiting/.test(document.querySelector('#exStep').textContent));
+    };
+    await start();
+    await page.touchscreen.tap(200, 5); // beside the window: ignored while it works
+    check(await page.isVisible('#exStep'), 'a tap beside the window stopped the export');
+    await page.tap('#exCancel');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    check(/Export cancelled/.test(await page.innerText('#toasts')), 'cancelling should be confirmed');
+    await start();
+    await page.evaluate(async () => (await import('./js/batches.js')).deleteBatch(window.__rePhotoroom.store.project.id));
+    await page.waitForSelector('.modal:has-text("deleted in another tab")');
+    await page.waitForTimeout(600);
+    check((await page.locator('.modal').count()) === 1, 'the message should stay when the export stops');
     return page;
   },
 
@@ -2042,19 +2101,70 @@ const scenarios = {
     await page.fill('#projectName', 'Saved on leaving');
     await page.tap('#btnHome');
     await home();
+    // One list, with the newest first.
+    const listed = () => page.locator('.project-card').evaluateAll((all) => all.map((c) => `${c.querySelector('.pc-name').textContent}: ${c.querySelector('.pc-meta').textContent.split(' · ').slice(0, 2).join(', ')}`));
+    const names = await listed();
+    check(names.length === 2 && names[0] === 'Saved on leaving: Batch, 0 photos' && /^Renamed on a phone: Design, \d+ × \d+$/.test(names[1]), `the home list is wrong: ${names}`);
+    await page.locator('.projects-grid').evaluate((el) => el.scrollIntoView({ block: 'end' }));
+    await page.shot('phone-home-list');
+    const pid = await page.getAttribute('[data-bmenu]', 'data-bmenu');
+
+    // A batch that nothing was done with is not kept.
     await page.tap('#openBatch');
-    await page.waitForSelector('.project-card');
-    await page.shot('phone-batch-projects');
-    check((await page.innerText('.pc-name')) === 'Saved on leaving', 'the batch was not saved on the way home');
-    const pid = await page.getAttribute('.project-card', 'data-project');
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    check(!/projectId/.test(page.url()), 'an empty batch should not have a link yet');
     await page.tap('#btnHome');
+    await home();
+    check((await listed()).length === 2, 'an empty batch was kept');
+
+    await page.tap('[data-bmenu]');
+    await page.tap('.menu-item:has-text("Rename")');
+    await page.fill('#askField', 'Named at home');
+    await page.tap('#askOk');
+    await page.waitForFunction(() => document.querySelector('.pc-name').textContent === 'Named at home');
+    await page.tap('.project-card a');
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project?.name === 'Named at home');
+
+    // Batch without a project used to list the batches.
+    await page.goto(`${base}/batch.html`);
+    await home();
+    check(page.url() === `${base}/index.html`, `the old address of the batch list leads to ${page.url()}`);
+    await page.goto(`${base}/batch.html?projectId=prj_gone`);
+    await page.tap('.modal .btn:has-text("Go to home")');
     await home();
 
     await page.goto(`${base}/index.html?projectId=${pid}`);
-    await page.waitForFunction(() => window.__rePhotoroom?.store.project?.name === 'Saved on leaving');
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project?.name === 'Named at home');
     await page.goto(`${base}/studio.html?design=${id}`);
     await page.waitForSelector('body[data-ready][data-view="editor"]');
     check((await page.doc()).name === 'Renamed on a phone', 'an old design link should still open it');
+    return page;
+  },
+
+  /** Cut-outs that were interrupted by leaving go on when the batch is opened again, but not after a crash. */
+  async leaveWhileCutting() {
+    const page = await open();
+    const states = () => page.evaluate(() => window.__rePhotoroom.store.allItemsInOrder().map((i) => i.status));
+    for (const crash of [false, true]) {
+      await page.goto(`${base}/batch.html?new`);
+      await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+      const pid = await page.evaluate(async () => {
+        const { store } = window.__rePhotoroom;
+        store._active = 99; // nothing starts
+        await store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(4));
+        await store.flush();
+        return store.project.id;
+      });
+      check((await states()).join() === Array(4).fill('processing').join(), 'the photos should still wait');
+      if (crash) {
+        await page.goto(`${base}/`);
+        await page.evaluate(() => localStorage.removeItem('re-photoroom.cutting')); // a crash sends no pagehide
+      } else await page.click('#btnHome');
+      await page.click(`.project-card a[href$="${pid}"]`);
+      await page.waitForFunction(() => window.__rePhotoroom?.store.itemCount === 4 && window.__rePhotoroom.store.allItemsInOrder().every((i) => i.status !== 'processing'));
+      check((await states()).join() === Array(4).fill(crash ? 'failed' : 'ready').join(), `after ${crash ? 'a crash' : 'leaving'}: ${await states()}`);
+      check((await page.evaluate(() => localStorage.getItem('re-photoroom.cutting'))) === null, 'it should be remembered once');
+    }
     return page;
   },
 

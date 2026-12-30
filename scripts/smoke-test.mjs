@@ -91,7 +91,7 @@ const scenarios = {
     const bar = () => page.locator('#tabbar button').allInnerTexts();
     check((await bar()).join() === 'Edit,Fix cut-out,Apply to all,More', `selection bar: ${await bar()}`);
     await page.tap('#btnSelClose');
-    check((await size()) === 0 && (await bar()).join() === 'Projects,Add,Select,Export', 'the cross should end the selection');
+    check((await size()) === 0 && (await bar()).join() === 'Add,Select,Export', 'the cross should end the selection');
     await page.tap('[data-tabbar="select"]');
     for (const i of [0, 1]) await page.locator('.tile').nth(i).tap();
     check((await size()) === 2, 'Select should let taps add up');
@@ -174,10 +174,10 @@ const scenarios = {
     await page.waitForTimeout(150);
     await page.reload();
     await page.waitForFunction(() => window.__rePhotoroom?.store.project?.name === 'Killed app');
-    await page.tap('[data-tabbar="projects"]');
+    await page.tap('#btnHome');
     await page.waitForSelector('.project-card');
-    await page.shot('6-projects');
-    await page.noOverflow('projects');
+    await page.shot('6-home');
+    await page.noOverflow('home with a batch');
     return page;
   },
 
@@ -225,7 +225,9 @@ const scenarios = {
       if (pack === 'images') await page.shot('8-export');
       await page.selectOption('#exPack', pack);
       await page.tap('#exStart');
-      await page.waitForSelector('#rdSave');
+      const begun = Date.now(); // several seconds when other tests keep the computer busy
+      await page.waitForSelector('#rdSave', { timeout: 45000 }).catch(async () => check(false, `the ${pack} export stopped at: ${await page.evaluate(() => [document.querySelector('.modal')?.innerText, document.querySelector('#toasts').innerText].join(' / '))}`));
+      console.log(`  ${pack} export: ${Date.now() - begun} ms`);
       await page.tap('#rdShare');
       await page.waitForFunction(() => document.querySelector('#rdStatus').textContent === 'Shared.');
       await page.tap('#rdSave');
@@ -239,12 +241,10 @@ const scenarios = {
     check(calls[0][1].length === 12 && new Set(calls[0][1]).size === 12, 'expected 12 distinct image files');
     check(calls[1][2].slice(0, 3).join() === '255,216,255', 'images on white should be real JPG files');
     check(calls[3][1].length === 1 && calls[3][2].join() === '80,75,3,4', 'expected one real ZIP file');
-    // Back button: workspace -> projects -> home -> leave the app
-    check((await page.evaluate(() => window.back())) !== false, 'back should be handled in the workspace');
-    await page.waitForSelector('.project-card');
-    await page.shot('9-projects');
-    check((await page.evaluate(() => window.back())) !== false, 'back should be handled on the projects screen');
-    await page.waitForSelector('body[data-ready][data-view="home"]');
+    // Back button: batch -> home -> leave the app
+    check((await page.evaluate(() => window.back())) !== false, 'back should be handled in a batch');
+    await page.waitForSelector('body[data-ready][data-view="home"] .project-card');
+    await page.shot('9-home');
     check((await page.evaluate(() => window.back())) === false, 'back on the home screen should leave the app');
     app.close();
     return page;
@@ -408,10 +408,16 @@ const scenarios = {
     check((await saved()).rev === one.rev, 'the tabs keep saving in turns');
 
     // Deleting it in one tab closes it in the other instead of bringing it back.
-    await b.evaluate(() => { const { store } = window.__rePhotoroom; return store.deleteProject(store.project.id); });
-    await a.waitForFunction(() => !window.__rePhotoroom.store.project && window.__rePhotoroom.view === 'projects');
+    await b.click('#btnHome');
+    await b.click('[data-bmenu]');
+    await b.click('.menu-item.danger');
+    await b.click('#askOk');
+    await a.waitForFunction(() => !window.__rePhotoroom.store.project && /deleted in another tab/.test(document.querySelector('.modal')?.innerText));
     await a.waitForTimeout(800);
     check(!(await saved()), 'a deleted batch came back');
+    await a.click('.modal .btn');
+    await a.waitForSelector('body[data-ready][data-view="home"]');
+    check(!(await a.locator('.project-card').count()), 'the deleted batch is still listed');
     return a;
   },
 
@@ -471,14 +477,27 @@ const scenarios = {
       await store.flush();
       const two = await count();
       const second = store.project.id;
-      store.closeProject();
-      await store.deleteProject(second);
-      const left = await count();
-      await store.openProject(first);
-      const whole = store.allItemsInOrder().every((i) => store.getBlob(i.sourceBlobId)?.size && store.getBlob(i.cutoutBlobId)?.size);
-      await store.deleteProject(first);
-      return { one, two, left, whole, end: await count() };
+      return { one, two, first, second };
     }, PHOTOS);
+    /** From the home screen, where no batch is open. Resolves to how many images are left. */
+    const remove = async (id) => {
+      await page.goto(`${web.url}index.html`);
+      await page.click(`[data-bmenu="${id}"]`);
+      await page.click('.menu-item.danger');
+      await page.click('#askOk');
+      await page.waitForFunction((id) => !document.querySelector(`[data-bmenu="${id}"]`), id);
+      return page.evaluate(() => new Promise((ok) => {
+        const o = indexedDB.open('re-photoroom');
+        o.onsuccess = () => (o.result.transaction('blobs').objectStore('blobs').count().onsuccess = (e) => { ok(e.target.result); o.result.close(); });
+      }));
+    };
+    result.left = await remove(result.second);
+    await page.goto(`${web.url}batch.html?projectId=${result.first}`);
+    result.whole = await page.waitForFunction(() => {
+      const { store } = window.__rePhotoroom || {};
+      return store?.itemCount === 12 && store.allItemsInOrder().every((i) => store.getBlob(i.sourceBlobId)?.size && store.getBlob(i.cutoutBlobId)?.size);
+    }).then(() => true, () => false);
+    result.end = await remove(result.first);
     check(result.two === result.one * 2 && result.left === result.one && result.whole && result.end === 0, `wrong photos left: ${JSON.stringify(result)}`);
     return page;
   },

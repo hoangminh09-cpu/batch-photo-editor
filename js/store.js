@@ -1,5 +1,6 @@
 import { uid, deepClone, debounce, escapeHtml } from './util.js';
 import { db } from './db.js';
+import { TAB_LOCK } from './batches.js';
 import {
   MAX_ITEMS,
   CONCURRENCY,
@@ -49,8 +50,6 @@ function cutoutFor(item, now) {
   return from?.sourceBlobId === item.sourceBlobId ? { ...from, status: 'ready', error: null } : null;
 }
 
-const TAB_LOCK = 're-photoroom-batch';
-
 function sanitizeFileName(name, fallback = 'image') {
   const s = String(name || '')
     .replace(/\.[a-z0-9]{2,5}$/i, '')
@@ -74,7 +73,6 @@ export class BatchStore extends EventTarget {
   constructor() {
     super();
     this.project = null;
-    this.projects = [];
     this.blobs = new Map();
     this.selection = new Set();
     this.anchorId = null;
@@ -171,18 +169,15 @@ export class BatchStore extends EventTarget {
    * project uses are deleted first; otherwise another tab's undo steps may need them.
    * Only call this while no project is open. onlyTab: the app cannot have several tabs.
    */
-  async claimTab({ onlyTab = this._onlyTab } = {}) {
-    this._onlyTab = onlyTab;
+  async claimTab({ onlyTab = false } = {}) {
     const cleanUp = () => db.deleteUnusedBlobs().catch((e) => console.warn('clean-up failed', e));
     if (!navigator.locks) return onlyTab ? cleanUp() : undefined;
-    this._freeTab?.();
-    await this._tabHeld;
     await navigator.locks.request(TAB_LOCK, { ifAvailable: true }, (lock) => lock && cleanUp()).catch(() => {});
     await new Promise((claimed) => {
-      this._tabHeld = navigator.locks
+      navigator.locks
         .request(TAB_LOCK, { mode: 'shared' }, () => {
           claimed();
-          return new Promise((free) => (this._freeTab = free));
+          return new Promise(() => {}); // kept until the page goes
         })
         .catch(claimed);
     });
@@ -190,7 +185,8 @@ export class BatchStore extends EventTarget {
 
   /** True if the open project differs from the version last read or written. */
   _isChanged(p) {
-    const saved = this._saved.get(p.id);
+    // A new batch is not saved before something is done with it, or empty ones would pile up on the home screen.
+    const saved = this._saved.get(p.id) || (this._created?.id === p.id && { state: this._created, thumbnail: null });
     if (!saved) return true;
     const { updatedAt: _, ...now } = cloneProject(p);
     const { updatedAt: __, ...then } = saved.state;
@@ -219,7 +215,10 @@ export class BatchStore extends EventTarget {
         });
       }
       if (gone) return this._deletedElsewhere(p.id);
-      if (written) this._tabs?.postMessage(p.id);
+      if (written) {
+        this._tabs?.postMessage(p.id);
+        if (!before) this._syncUrl();
+      }
       this._notSaved = false;
       this.dispatchEvent(new CustomEvent('saved', { detail: { id: p.id } }));
     } catch (e) {
@@ -310,13 +309,10 @@ export class BatchStore extends EventTarget {
     if (this.activeLayerId && !this.activeLayer) this.activeLayerId = null;
   }
 
-  async loadProjects() {
-    try {
-      this.projects = await db.listProjects();
-    } catch {
-      this.projects = [];
-    }
-    return this.projects;
+  /** Before the page goes: saves everything, with a picture for the home screen that is up to date. */
+  async finish() {
+    if (this._thumbTimer) await this.refreshThumbnail();
+    await this.flush();
   }
 
   /** Save right now: phones can kill a backgrounded app without warning. */
@@ -331,6 +327,8 @@ export class BatchStore extends EventTarget {
   }
 
   async refreshThumbnail() {
+    clearTimeout(this._thumbTimer);
+    this._thumbTimer = null;
     if (!this.project) return;
     const item = this.allItemsInOrder().find((it) => it.status === 'ready');
     if (!item) return;
@@ -364,6 +362,7 @@ export class BatchStore extends EventTarget {
       items: {},
       defaultBackground: null, // set by "Use for new photos"
     };
+    this._created = cloneProject(this.project);
     this.selection.clear();
     this.anchorId = null;
     this.activeLayerId = null;
@@ -377,7 +376,8 @@ export class BatchStore extends EventTarget {
     return this.project;
   }
 
-  async openProject(id) {
+  /** resume: this tab was left while photos were being cut out, so that goes on. */
+  async openProject(id, { resume = false } = {}) {
     this._stopRun();
     if (this.project && this.project.id !== id) await this.persist();
     let rec = null;
@@ -399,32 +399,14 @@ export class BatchStore extends EventTarget {
     this.blobs = new Map();
     this._settle(this.project); // interrupted cut-outs can be retried by the user
     this._saved.set(id, { rev: rec.rev, state: cloneProject(this.project), thumbnail: this.project.thumbnail });
+    const cutting = Object.values(this.project.items).filter((i) => resume && i.status === 'failed' && rec.state.items[i.id].status === 'processing');
+    for (const item of cutting) item.status = 'processing';
     await this._loadBlobs(this.project);
+    for (const item of cutting) this._startCutout(item.id, item.recut ? 'always' : 'auto');
 
     this._syncUrl();
     this.emit({ structure: true, selection: true, panel: true, history: true });
     return true;
-  }
-
-  async deleteProject(id) {
-    const wasOpen = !!(this.project && this.project.id === id);
-    if (wasOpen) {
-      // Clear the open project first so a pending/scheduled save cannot recreate it.
-      this.closeProject({ save: false });
-    }
-    this._saved.delete(id);
-    try {
-      await db.deleteProject(id);
-      this._tabs?.postMessage(id);
-      if (!this.project) {
-        this.blobs = new Map();
-        await this.claimTab(); // also clears photos that were removed from the batch earlier
-      }
-    } catch (e) {
-      console.warn('delete failed', e);
-    }
-    await this.loadProjects();
-    this.emit({ structure: true });
   }
 
   async renameProject(name) {
@@ -436,26 +418,6 @@ export class BatchStore extends EventTarget {
     this.touch();
     this.emit({ structure: false, panel: false, history: true });
     this.scheduleSave();
-  }
-
-  async renameProjectById(id, name) {
-    const next = String(name || '').trim();
-    if (!next) return;
-    try {
-      await db.updateProject(id, (rec) => {
-        if (!rec) return null;
-        rec.name = next;
-        rec.state.name = next;
-        rec.updatedAt = new Date().toISOString();
-        rec.rev = uid('rev');
-        return rec;
-      });
-      this._tabs?.postMessage(id);
-    } catch {
-      /* ignore */
-    }
-    if (this.project && this.project.id === id) this.project.name = next;
-    await this.loadProjects();
   }
 
   closeProject({ save = true } = {}) {
@@ -479,8 +441,9 @@ export class BatchStore extends EventTarget {
   _syncUrl() {
     try {
       const url = new URL(window.location.href);
-      if (this.project) url.searchParams.set('projectId', this.project.id);
+      if (this._saved.has(this.project?.id)) url.searchParams.set('projectId', this.project.id);
       else url.searchParams.delete('projectId');
+      if (url.searchParams.has('projectId')) url.searchParams.delete('new');
       window.history.replaceState(null, '', url);
     } catch {
       /* ignore */
@@ -1565,7 +1528,7 @@ export class BatchStore extends EventTarget {
   }
 
   // -------------------------------------------------------------------- export
-  async exportItems({ ids, folderName = 'batch', format = 'auto', upscale = 1, pack = 'zip' }, onProgress, shouldCancel) {
+  async exportItems({ ids, folderName = 'batch', format = 'auto', upscale = 1, quality = 92, pack = 'zip' }, onProgress, shouldCancel) {
     if (!this.project) throw new Error('No open project');
     const pid = this.project.id;
     const list = ids && ids.length ? ids.filter((id) => this.project.items[id]) : this.allItemsInOrder().map((i) => i.id);
@@ -1588,7 +1551,7 @@ export class BatchStore extends EventTarget {
       try {
         const canvas = await renderItem(item, this.getBlob, { upscale: Math.max(1, Math.min(4, upscale || 1)) });
         const mime = mimeForFormat(format, item.doc);
-        const blob = await canvasToBlob(canvas, mime, 0.92);
+        const blob = await canvasToBlob(canvas, mime, quality / 100);
         releaseCanvas(canvas);
         // Safari cannot encode WebP and returns PNG: name the file for what it is.
         const ext = extForMime(blob.type || mime);

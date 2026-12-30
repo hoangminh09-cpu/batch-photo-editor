@@ -1,4 +1,6 @@
-import { BatchStore, CancelError } from './store.js';
+import { BatchStore } from './store.js';
+import { db } from './db.js';
+import { openExport } from './export.js';
 import {
   MAX_ITEMS,
   BG_PRESETS,
@@ -22,9 +24,6 @@ import {
   undoHint,
   canPickFolder,
   haptic,
-  canShare,
-  shareFiles,
-  saveFiles,
   keepAwake,
   setupPlatform,
 } from './platform.js';
@@ -38,7 +37,7 @@ import {
   hexToRgba,
   rgbaToHex,
   deepClone,
-  timeAgo,
+  dialogHtml,
   leave,
   showBackdrop,
 } from './util.js';
@@ -49,7 +48,6 @@ const elGrid = $('grid');
 const elGridScroll = $('gridScroll');
 const elEmpty = $('emptyState');
 const inspector = $('inspector');
-const projectsScreen = $('projectsScreen');
 const modalRoot = $('modalRoot');
 const dropOverlay = $('dropOverlay');
 const fileInput = $('fileInput');
@@ -62,11 +60,10 @@ const bgImageInput = $('bgImageInput');
 
 /* ============================================================ State */
 const store = new BatchStore();
-let view = 'workspace'; // 'workspace' | 'projects'
 let activeTab = 'background';
 let noticeCount = 0;
 
-let activeOverlay = null; // { el, dismissible, onClose }
+let activeOverlay = null; // { el, onClose, firm, requestClose }, see openOverlay()
 let focusedItemId = null;
 let focusBefore = false; // Quick look shows the photo from before Enhance
 let focusRenderToken = 0;
@@ -143,13 +140,12 @@ function setSaveState(kind) {
 }
 
 function updateTopbar() {
-  const ws = view === 'workspace' && !!store.project;
+  const ws = !!store.project;
   const nameInput = $('projectName');
   const undoBtn = $('btnUndo');
   const redoBtn = $('btnRedo');
   const importBtn = $('btnImport');
   const exportBtn = $('btnExport');
-  const projectsBtn = $('btnProjects');
 
   nameInput.classList.toggle('hidden', !ws);
   $('saveState').classList.toggle('hidden', !ws);
@@ -158,7 +154,6 @@ function updateTopbar() {
   redoBtn.classList.toggle('hidden', !ws);
   importBtn.classList.toggle('hidden', !ws);
   exportBtn.classList.toggle('hidden', !ws);
-  projectsBtn.classList.toggle('hidden', !ws); // the projects screen has its own New batch button
   document.querySelector('.topbar .divider').classList.toggle('hidden', !ws);
 
   if (ws) {
@@ -171,7 +166,6 @@ function updateTopbar() {
     importBtn.innerHTML = `${svgIcon('plus', 15)}<span class="btn-label-wide">Add</span>`;
     exportBtn.disabled = !store.itemCount;
     exportBtn.innerHTML = `${svgIcon('download', 15)}<span class="btn-label-wide">Export</span>`;
-    projectsBtn.innerHTML = `${svgIcon('folder', 15)}<span class="btn-label-wide">Projects</span>`;
   }
 }
 
@@ -361,16 +355,15 @@ function setupGridObserver() {
 
 function renderGrid() {
   const hasItems = !!(store.project && store.itemCount > 0);
-  const ws = view === 'workspace';
-  elEmpty.classList.toggle('hidden', !ws || hasItems || !store.project);
-  elGrid.classList.toggle('hidden', !ws || !hasItems);
+  elEmpty.classList.toggle('hidden', hasItems || !store.project);
+  elGrid.classList.toggle('hidden', !hasItems);
   if (gridObserver) {
     gridObserver.disconnect();
     gridObserver = null;
   }
   tileEls.clear();
   awayObserver.disconnect();
-  if (!ws || !hasItems) {
+  if (!hasItems) {
     elGrid.innerHTML = '';
     return;
   }
@@ -443,7 +436,7 @@ function timeLeft(seconds) {
 
 /** What Enhance is doing in the background, or what it left undone the last time. */
 function renderEnhanceBar() {
-  const s = view === 'workspace' && store.project ? store.enhancing : null;
+  const s = store.project ? store.enhancing : null;
   enhanceBar.classList.toggle('hidden', !s);
   keepScreenOn(!!s && !s.waiting);
   if (!s) return;
@@ -496,7 +489,7 @@ function renderSelectionBar() {
   if (n === 0 && lastSelected > 0) selectMode = false;
   lastSelected = n;
   updateTabbar();
-  if (view !== 'workspace' || !store.project || n === 0 || activeOverlay || editorOpen()) {
+  if (!store.project || n === 0 || activeOverlay || editorOpen()) {
     bar.classList.add('hidden');
     return;
   }
@@ -610,7 +603,7 @@ let lastSelected = 0;
 function updateTabbar() {
   const n = store.selection.size;
   const empty = !store.itemCount;
-  const selecting = view === 'workspace' && !empty && (n > 0 || selectMode);
+  const selecting = !empty && (n > 0 || selectMode);
   document.body.classList.toggle('selecting', selecting);
   $('selTitle').textContent = n ? `${n} selected` : 'Tap photos to select';
   $('btnSelAll').disabled = n === store.itemCount;
@@ -622,7 +615,6 @@ function updateTabbar() {
         ['more', 'more', 'More', !n],
       ]
     : [
-        ['projects', 'folder', 'Projects', false],
         ['add', 'plus', 'Add', false],
         ['select', 'check', 'Select', empty],
         ['export', 'download', 'Export', empty, true],
@@ -634,8 +626,7 @@ function updateTabbar() {
 }
 
 function handleTabbar(id, btn) {
-  if (id === 'projects') showProjects();
-  else if (id === 'add') openImportMenu(btn);
+  if (id === 'add') openImportMenu(btn);
   else if (id === 'edit') openEditor();
   else if (id === 'export') openExportModal();
   else if (id === 'select') {
@@ -727,16 +718,38 @@ function goBack() {
   if (closeMenu()) return true;
   if (activeOverlay) (activeOverlay.requestClose || closeOverlay)();
   else if (editorOpen()) closeEditor();
-  else if (view === 'workspace' && (store.selection.size || selectMode)) endSelection();
-  else if (view === 'workspace') showProjects();
+  else if (store.selection.size || selectMode) endSelection();
   else goHome();
   return true;
+}
+
+/**
+ * Remembers which batch was left while its photos were being cut out, so that this goes on when it is
+ * opened again. Not after a crash: the cut-outs may have caused it.
+ */
+const LEFT = 're-photoroom.cutting';
+function rememberCutting() {
+  if (!store.allItemsInOrder().some((i) => i.status === 'processing')) return;
+  try {
+    localStorage.setItem(LEFT, store.project.id);
+  } catch {
+    /* then the photos offer Try again */
+  }
+}
+function wasCutting(id) {
+  try {
+    if (localStorage.getItem(LEFT) !== id) return false;
+    localStorage.removeItem(LEFT);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Back to the start page, once the last change is saved. */
 async function goHome() {
   store.holdEnhance(true);
-  await store.flush().catch(() => {});
+  await store.finish().catch(() => {});
   location.href = './index.html';
 }
 
@@ -831,7 +844,7 @@ function renderInspector() {
 }
 
 function buildInspector() {
-  if (view !== 'workspace' || !store.project) {
+  if (!store.project) {
     inspector.innerHTML = '';
     return;
   }
@@ -1475,11 +1488,6 @@ async function handleInspAction(action, btn) {
 function onStoreChange(e) {
   const d = e.detail || {};
   renderEnhanceBar();
-  if (view !== 'workspace') {
-    updateTopbar();
-    renderSelectionBar();
-    return;
-  }
   if (!store.project) {
     renderGrid();
     renderInspector();
@@ -1504,143 +1512,27 @@ function onStoreChange(e) {
   if (editorOpen()) refreshStage();
 }
 
-/* ============================================================ Views */
-function applyView() {
-  const ws = view === 'workspace';
-  projectsScreen.classList.toggle('hidden', ws);
-  $('main').classList.toggle('hidden', !ws);
-  dropOverlay.classList.add('hidden');
-  dragDepth = 0;
-  closeEditor();
-  document.body.dataset.view = view;
-  if (!ws) renderProjects();
-  updateTopbar();
-  if (ws) {
-    renderGrid();
-    renderInspector();
-  }
-  renderEnhanceBar();
-  renderSelectionBar();
-}
-
-function renderProjects() {
-  const projects = store.projects || [];
-  const cards = projects
-    .map((rec) => {
-      const count = Object.keys(rec.state?.items || {}).length;
-      const thumb = rec.thumbnail
-        ? `<img alt="" src="${rec.thumbnail}">`
-        : `<span class="ph">${svgIcon('image', 36)}</span>`;
-      return `<article class="project-card" data-project="${rec.id}" tabindex="0" role="button" aria-label="Open ${escapeHtml(rec.name || 'Untitled batch')}">
-        <div class="project-thumb">${thumb}</div>
-        <button class="icon-btn sm pc-menu" data-proj-menu="${rec.id}" title="Project options" aria-label="Project options">${svgIcon('more', 15)}</button>
-        <div class="project-card-body">
-          <div style="min-width:0;flex:1">
-            <div class="pc-name">${escapeHtml(rec.name || 'Untitled batch')}</div>
-            <div class="pc-meta">${count} photo${count === 1 ? '' : 's'} · edited ${timeAgo(rec.updatedAt)}</div>
-          </div>
-        </div>
-      </article>`;
-    })
-    .join('');
-  projectsScreen.innerHTML = `<div class="projects-inner">
-      <div class="projects-head">
-        <div>
-          <h1>Projects</h1>
-          <p>Saved on this device only.</p>
-        </div>
-        <button class="btn primary" id="projNew">${svgIcon('plus', 16)} New batch</button>
-      </div>
-      ${
-        projects.length
-          ? `<div class="projects-grid">${cards}</div>`
-          : `<div class="projects-empty">${svgIcon('folderOpen', 40)}<h2>No projects yet</h2><p>Create a batch and add a few product photos.</p><button class="btn primary" id="projNew2">${svgIcon('plus', 16)} New batch</button></div>`
-      }
-    </div>`;
-  projectsScreen.querySelectorAll('#projNew, #projNew2').forEach((b) => b.addEventListener('click', newBatchFromProjects));
-}
-
-async function newBatchFromProjects() {
-  await store.createProject('Untitled batch');
-  view = 'workspace';
-  applyView();
-}
-
-async function openProjectFromCard(id) {
-  const ok = await store.openProject(id);
-  if (!ok) {
-    toast('That project could not be opened — it may have been deleted.', 'danger');
-    await store.loadProjects();
-    renderProjects();
-    return;
-  }
-  view = 'workspace';
-  applyView();
-}
-
-async function showProjects() {
-  if (view === 'projects') return;
-  closeOverlay();
-  view = 'projects';
-  store.closeProject(); // persists the open project, clears URL ?projectId=
-  await store.loadProjects();
-  applyView();
-}
-
-function openProjectMenu(anchor, id) {
-  const rec = store.projects.find((p) => p.id === id);
-  openMenu(anchor, [
-    { label: 'Open', icon: 'folderOpen', action: () => openProjectFromCard(id) },
-    {
-      label: 'Rename…',
-      icon: 'edit',
-      action: () =>
-        openInputModal({
-          title: 'Rename project',
-          label: 'Project name',
-          initial: rec?.name || '',
-          confirmLabel: 'Rename',
-          onSave: async (v) => {
-            await store.renameProjectById(id, v);
-            renderProjects();
-            updateTopbar();
-            toast('Project renamed', 'success', 1800);
-          },
-        }),
-    },
-    { sep: true },
-    {
-      label: 'Delete project',
-      icon: 'trash',
-      danger: true,
-      action: () =>
-        openConfirmModal({
-          title: 'Delete project?',
-          message: `“${rec?.name || 'Untitled batch'}” and its photos will be removed from this device. This cannot be undone.`,
-          confirmLabel: 'Delete project',
-          onConfirm: async () => {
-            await store.deleteProject(id);
-            renderProjects();
-            updateTopbar();
-            toast('Project deleted', 'info', 2200);
-          },
-        }),
-    },
-  ]);
+/** Shown instead of a batch that does not exist any more. */
+function batchGone(message) {
+  const overlay = openOverlay(dialogHtml('Batch not found', `<p style="margin:0;color:var(--ink-2)">${escapeHtml(message)}</p>`, '<button class="btn primary" data-close>Go to home</button>'), { firm: () => true });
+  activeOverlay.requestClose = goHome;
+  overlay.querySelector('.btn').focus();
 }
 
 /* ============================================================ Modals & overlays */
-function openOverlay(html, { dismissible = true, onClose = null } = {}) {
+/** firm: a press beside the dialog does nothing while this returns true. mayClose: asked before the user closes it. */
+function openOverlay(html, { onClose = null, firm, mayClose } = {}) {
   closeOverlay();
   closeMenu();
   const backdrop = document.createElement('div');
   backdrop.className = 'modal-backdrop';
   backdrop.innerHTML = html;
   backdrop.addEventListener('pointerdown', (e) => {
-    if (e.target === backdrop && activeOverlay?.dismissible) closeOverlay();
+    if (e.target === backdrop && !firm?.()) activeOverlay?.requestClose();
   });
+  backdrop.addEventListener('click', (e) => e.target.closest('[data-close]') && activeOverlay?.requestClose());
   showBackdrop(modalRoot, backdrop);
-  activeOverlay = { el: backdrop, dismissible, onClose };
+  activeOverlay = { el: backdrop, onClose, requestClose: () => (!mayClose || mayClose()) && closeOverlay() };
   renderSelectionBar();
   return backdrop;
 }
@@ -1683,6 +1575,9 @@ function openSizeModal() {
   if (!isTouch) overlay.querySelector('#sizeSearch').focus();
 }
 
+/** For the export window, as the photo editor's openModal(). */
+const dialogs = { open: (title, body, { foot, ...options } = {}) => openOverlay(dialogHtml(title, body, foot), options), close: closeOverlay };
+
 function openInputModal({ title, label, initial = '', placeholder = '', confirmLabel = 'Save', onSave }) {
   const overlay = openOverlay(`<div class="modal" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}" style="max-width:420px">
       <div class="modal-head"><h2>${escapeHtml(title)}</h2></div>
@@ -1719,22 +1614,6 @@ function openInputModal({ title, label, initial = '', placeholder = '', confirmL
     field.focus();
     field.select();
   }, 0);
-}
-
-function openConfirmModal({ title, message, confirmLabel = 'Confirm', onConfirm, danger = true }) {
-  const overlay = openOverlay(`<div class="modal" role="dialog" aria-modal="true" style="max-width:430px">
-      <div class="modal-head"><h2>${escapeHtml(title)}</h2></div>
-      <div class="modal-body"><p style="margin:0;color:var(--ink-2);line-height:1.55">${escapeHtml(message)}</p></div>
-      <div class="modal-foot">
-        <button class="btn ghost" id="cfCancel">Cancel</button>
-        <button class="btn ${danger ? 'danger-solid' : 'primary'}" id="cfOk">${escapeHtml(confirmLabel)}</button>
-      </div>
-    </div>`);
-  overlay.querySelector('#cfCancel').onclick = () => closeOverlay();
-  overlay.querySelector('#cfOk').onclick = () => {
-    closeOverlay();
-    onConfirm?.();
-  };
 }
 
 /* ------------------------------------------------ Focus / quick-look modal */
@@ -1824,250 +1703,69 @@ function openExportModal({ sectionId = null, selected = false } = {}) {
     toast('Add photos before exporting', 'info');
     return;
   }
-  const total = store.itemCount;
-  const selN = store.selection.size;
   const sec = sectionId ? proj.sections.find((s) => s.id === sectionId) : null;
-  const fmtOpts = [
-    ['auto', 'Auto (PNG or JPG)'],
-    ['png', 'PNG (keeps transparency)'],
-    ['jpg', 'JPG (transparent areas turn white)'],
-    ['webp', 'WebP'],
-  ];
-  const upOpts = [
-    [1, '1× (original)'],
-    [2, '2×'],
-    [3, '3×'],
-    [4, '4×'],
-  ];
-  const phone = !!native || isTouch;
-  const defaultName = proj.name === 'Untitled batch' || !proj.name ? 'photoroom-batch' : proj.name;
-  let escHandler = null;
-  const overlay = openOverlay(
-    `<div class="modal" role="dialog" aria-modal="true" aria-label="Export batch">
-      <div class="modal-head">
-        <h2>Export</h2>
-        <button class="icon-btn sm" id="exClose" title="Close">${svgIcon('close', 16)}</button>
-      </div>
-      <div class="modal-body">
-        <div class="field">
-          <label for="exName">${phone ? 'Name' : 'ZIP name'}</label>
-          <input class="input" id="exName" type="text" maxlength="80" value="${escapeHtml(defaultName)}" autocomplete="off">
-        </div>
-        <div class="field ${phone ? '' : 'hidden'}">
-          <label for="exPack">Export as</label>
-          <select class="input" id="exPack">
-            <option value="images" ${phone ? 'selected' : ''}>Separate photos</option>
-            <option value="zip" ${phone ? '' : 'selected'}>One ZIP file</option>
-          </select>
-        </div>
-        <div class="grid-2">
-          <div class="field">
-            <label for="exFormat">Format</label>
-            <select class="input" id="exFormat">${fmtOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
-          </div>
-          <div class="field">
-            <label for="exUpscale">Size</label>
-            <select class="input" id="exUpscale">${upOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
-          </div>
-        </div>
-        <div class="field">
-          <label for="exTarget">Photos</label>
-          <select class="input" id="exTarget">
-            ${sec ? `<option value="section" selected>Section: ${escapeHtml(sec.name)} (${sec.itemIds.length})</option>` : ''}
-            <option value="all" ${sec || selected ? '' : 'selected'}>All photos (${total})</option>
-            ${selN ? `<option value="selected" ${selected ? 'selected' : ''}>Selected photos (${selN})</option>` : ''}
-          </select>
-        </div>
-        <p class="hint" style="margin-top:2px">Larger sizes go up to 4096 px and add no detail. Keep the app open while it works.</p>
-        <p class="hint export-note" id="exNote" role="status"></p>
-        <div class="progress-wrap hidden" id="exProgress">
-          <div class="progress-track"><div class="progress-fill" id="exFill"></div></div>
-          <div class="progress-text"><span class="pt-name" id="exStep">Starting…</span><span id="exPct">0%</span></div>
-        </div>
-      </div>
-      <div class="modal-foot">
-        <button class="btn ghost" id="exCancel">Cancel</button>
-        <button class="btn primary" id="exStart">${svgIcon('download', 15)} ${phone ? 'Export' : 'Export ZIP'}</button>
-      </div>
-    </div>`,
-    {
-      dismissible: false,
-      onClose: () => {
-        if (escHandler) window.removeEventListener('keydown', escHandler, true);
-        store.removeEventListener('change', note);
-      },
-    },
-  );
-  const q = (id) => overlay.querySelector('#' + id);
-  const chosen = () => {
-    const target = q('exTarget').value;
+  const selN = store.selection.size;
+  const chosen = (target) => {
     if (target === 'selected') return [...store.selection];
     if (target === 'section' && sec) return sec.itemIds.slice();
     return store.allItemsInOrder().map((i) => i.id);
   };
-  /** Says what is not finished yet, so that no photo comes out differently than expected. */
-  function note() {
-    const items = chosen().map((id) => store.project?.items[id]).filter(Boolean);
-    const count = (test) => items.filter(test).length;
-    const cutting = count((i) => i.status === 'processing');
-    const failed = count((i) => i.status === 'failed');
-    const enhance = count((i) => i.enhance?.state === 'queued');
-    const text = [
-      cutting && `${photos(cutting)} ${cutting === 1 ? 'is' : 'are'} still being cut out. The export waits for ${cutting === 1 ? 'it' : 'them'}.`,
-      failed && `${photos(failed)} could not be cut out and will keep the old background.`,
-      enhance && `${photos(enhance)} ${enhance === 1 ? 'is' : 'are'} not enhanced yet and will be exported without it.`,
-    ].filter(Boolean).join(' ');
-    if (q('exNote').textContent !== text) q('exNote').textContent = text;
-  }
-  store.addEventListener('change', note);
-  q('exTarget').onchange = note;
-  note();
-  let running = false;
-  let cancelled = false;
-  const closeBtn = q('exClose');
-  const cancelBtn = q('exCancel');
-  const startBtn = q('exStart');
-
-  const requestClose = () => {
-    if (running) {
-      cancelled = true;
-      cancelBtn.disabled = true;
-      closeBtn.disabled = true;
-      q('exStep').textContent = 'Cancelling…';
-    } else {
-      closeOverlay();
-    }
-  };
-  activeOverlay.requestClose = requestClose;
-  closeBtn.onclick = requestClose;
-  cancelBtn.onclick = requestClose;
-  escHandler = (e) => {
-    if (e.key === 'Escape' && activeOverlay?.el === overlay) {
-      e.preventDefault();
-      e.stopPropagation();
-      requestClose();
-    }
-  };
-  window.addEventListener('keydown', escHandler, true);
-
-  const setProgress = (pct, step) => {
-    q('exFill').style.scale = `${clamp(pct, 0, 100).toFixed(1)}% 1`;
-    q('exPct').textContent = `${Math.round(clamp(pct, 0, 100))}%`;
-    q('exStep').textContent = step;
-  };
-
-  startBtn.onclick = async () => {
-    if (running) return;
-    const ids = chosen();
-    if (!ids.length) {
-      toast('Nothing to export', 'warning');
-      return;
-    }
-    running = true;
-    cancelled = false;
-    startBtn.disabled = true;
-    closeBtn.disabled = true;
-    cancelBtn.textContent = 'Cancel export';
-    q('exProgress').classList.remove('hidden');
-    const folderName = q('exName').value.trim() || 'batch';
-    const format = q('exFormat').value;
-    const upscale = +q('exUpscale').value || 1;
-    const pack = q('exPack').value;
-    const allowSleep = await keepAwake();
-    store.holdEnhance(true); // both need a lot of memory
-    setProgress(1, `Preparing ${ids.length} photo${ids.length === 1 ? '' : 's'}…`);
-    try {
-      const res = await store.exportItems(
-        { ids, folderName, format, upscale, pack },
-        (p) => {
-          if (p.phase === 'render') {
+  openExport({
+    dialogs,
+    toast,
+    many: true,
+    name: proj.name === 'Untitled batch' || !proj.name ? 'photoroom-batch' : proj.name,
+    sizes: [[1, '1× (original)'], [2, '2×'], [3, '3×'], [4, '4×']],
+    targets: [
+      sec && ['section', `Section: ${sec.name} (${sec.itemIds.length})`],
+      ['all', `All photos (${store.itemCount})`],
+      selN && ['selected', `Selected photos (${selN})`],
+    ].filter(Boolean),
+    target: sec ? 'section' : selected ? 'selected' : 'all',
+    /** Says what is not finished yet, so that no photo comes out differently than expected. */
+    note(target) {
+      const items = chosen(target).map((id) => store.project?.items[id]).filter(Boolean);
+      const count = (test) => items.filter(test).length;
+      const cutting = count((i) => i.status === 'processing');
+      const failed = count((i) => i.status === 'failed');
+      const enhance = count((i) => i.enhance?.state === 'queued');
+      return [
+        cutting && `${photos(cutting)} ${cutting === 1 ? 'is' : 'are'} still being cut out. The export waits for ${cutting === 1 ? 'it' : 'them'}.`,
+        failed && `${photos(failed)} could not be cut out and will keep the old background.`,
+        enhance && `${photos(enhance)} ${enhance === 1 ? 'is' : 'are'} not enhanced yet and will be exported without it.`,
+      ].filter(Boolean).join(' ');
+    },
+    watch(update) {
+      store.addEventListener('change', update);
+      return () => store.removeEventListener('change', update);
+    },
+    async make({ name, format, scale, quality, pack, target }, onProgress, cancelled) {
+      const ids = chosen(target);
+      if (!ids.length) throw new Error('No photos to export');
+      onProgress(`Preparing ${photos(ids.length)}…`, 1);
+      store.holdEnhance(true); // both need a lot of memory
+      try {
+        return await store.exportItems(
+          { ids, folderName: name || 'batch', format, upscale: scale, quality, pack },
+          (p) => {
+            if (cancelled()) return;
             const pct = (p.current / Math.max(1, p.total)) * 90;
-            if (cancelled) return;
-            if (p.state === 'waiting') setProgress(pct, `Waiting for the cut-out of ${p.name}`);
-            else if (p.state === 'rendering') setProgress(pct, `Rendering ${Math.min(p.current + 1, p.total)} of ${p.total} — ${p.name}`);
-            else setProgress(pct, `Rendered ${p.current} of ${p.total} — ${p.name}`);
-          } else if (p.phase === 'zip') {
-            setProgress(90 + (p.current / Math.max(1, p.total)) * 10, `Packing ZIP ${p.current}/${p.total}…`);
-          }
-        },
-        () => cancelled,
-      );
-      running = false;
-      closeOverlay();
-      if (phone) {
-        openExportReady(res);
-      } else {
-        await saveFiles(res.files, res.name);
-        toast(`Exported ${res.count} photo${res.count === 1 ? '' : 's'} → ${res.files[0].name}`, 'success', 4400);
+            if (p.phase === 'zip') onProgress(`Packing ZIP ${p.current}/${p.total}…`, 90 + (p.current / Math.max(1, p.total)) * 10);
+            else if (p.state === 'waiting') onProgress(`Waiting for the cut-out of ${p.name}`, pct);
+            else if (p.state === 'rendering') onProgress(`Rendering ${Math.min(p.current + 1, p.total)} of ${p.total} — ${p.name}`, pct);
+            else onProgress(`Rendered ${p.current} of ${p.total} — ${p.name}`, pct);
+          },
+          cancelled,
+        );
+      } finally {
+        store.holdEnhance(false);
       }
-      if (res.failed > 0) toast(`${res.failed} photo${res.failed === 1 ? '' : 's'} could not be rendered and were skipped.`, 'warning', 5200);
-    } catch (e) {
-      running = false;
-      if (e instanceof CancelError || e?.name === 'CancelError') {
-        closeOverlay();
-        toast('Export cancelled', 'info', 2200);
-        return;
-      }
-      console.error('Export failed', e);
-      startBtn.disabled = false;
-      closeBtn.disabled = false;
-      cancelBtn.textContent = 'Close';
-      setProgress(0, `Export failed: ${e?.message || e}`);
-      toast(`Export failed: ${e?.message || e}`, 'danger', 5000);
-    } finally {
-      allowSleep();
-      store.holdEnhance(false);
-    }
-  };
-}
-
-/**
- * Phones have no "downloads bar", so the finished files are offered explicitly.
- * Browsers also only allow sharing right after a tap, not after a long render.
- */
-function openExportReady(res) {
-  const what = res.files.length === 1 ? res.files[0].name : `${res.files.length} photos`;
-  const share = canShare(res.files);
-  // On iPhone, a download inside a Home Screen app opens a page with no way back.
-  // The share sheet already offers Save Images and Save to Files.
-  const save = !share || !!native || !isIOS;
-  const overlay = openOverlay(
-    `<div class="modal" role="dialog" aria-modal="true" aria-label="Export ready">
-      <div class="modal-head"><h2>Ready: ${escapeHtml(what)}</h2></div>
-      <div class="modal-body">
-        ${share ? `<button class="btn primary block" id="rdShare">${svgIcon('upload', 18)} Share${isIOS ? ' or save' : ''}</button>` : ''}
-        ${save ? `<button class="btn block" id="rdSave" style="margin-top:10px">${svgIcon('download', 18)} Save to ${native ? 'device' : 'downloads'}</button>` : ''}
-        <p class="hint" id="rdStatus" role="status"></p>
-      </div>
-      <div class="modal-foot"><button class="btn ghost" id="rdDone">Done</button></div>
-    </div>`,
-    { dismissible: false },
-  );
-  const q = (id) => overlay.querySelector('#' + id);
-  const run = (job) => async () => {
-    const buttons = overlay.querySelectorAll('button');
-    buttons.forEach((b) => (b.disabled = true));
-    q('rdStatus').textContent = 'Preparing files…';
-    try {
-      q('rdStatus').textContent = (await job()) || '';
-    } catch (e) {
-      console.error('Saving the export failed', e);
-      q('rdStatus').textContent = `That did not work: ${e?.message || e}`;
-    }
-    buttons.forEach((b) => (b.disabled = false));
-  };
-  if (share) q('rdShare').onclick = run(async () => ((await shareFiles(res.files, res.name)) ? 'Shared.' : ''));
-  if (save) q('rdSave').onclick = run(async () => `Saved to ${await saveFiles(res.files, res.name)}`);
-  q('rdDone').onclick = () => closeOverlay();
+    },
+  });
 }
 
 /* ============================================================ Import flow */
 async function handlePickedFiles(list, { targetSectionId = null } = {}) {
-  if (view !== 'workspace') {
-    await store.createProject('Untitled batch');
-    view = 'workspace';
-    applyView();
-  }
   const before = noticeCount;
   const res = await store.addFiles(list, { targetSectionId });
   if (res.added > 0) {
@@ -2532,17 +2230,16 @@ function bindEvents() {
     else if (action === 'cancel') store.cancelEnhance();
   });
   // Back from another page with this one kept as it was.
-  window.addEventListener('pageshow', (e) => e.persisted && store.holdEnhance(false));
-  store.addEventListener('removed', async () => {
+  window.addEventListener('pageshow', (e) => {
+    if (!e.persisted) return;
+    store.holdEnhance(false);
+    store.pullChanges();
+  });
+  window.addEventListener('pagehide', rememberCutting);
+  store.addEventListener('removed', () => {
     closeInPlace();
     closeEditor();
-    closeOverlay();
-    await store.loadProjects();
-    if (!store.project) {
-      view = 'projects';
-      applyView();
-    }
-    toast('This batch was deleted in another tab.', 'warning', 5000);
+    batchGone('This batch was deleted in another tab.');
   });
   store.addEventListener('notice', (e) => {
     noticeCount++;
@@ -2559,7 +2256,7 @@ function bindEvents() {
   });
   const nameInput = $('projectName');
   nameInput.addEventListener('change', () => {
-    if (view !== 'workspace' || !store.project) return;
+    if (!store.project) return;
     const v = nameInput.value.trim();
     if (!v) {
       nameInput.value = store.project.name || '';
@@ -2577,7 +2274,6 @@ function bindEvents() {
   $('btnUndo').addEventListener('click', () => store.undo());
   $('btnRedo').addEventListener('click', () => store.redo());
   $('btnExport').addEventListener('click', () => openExportModal());
-  $('btnProjects').addEventListener('click', showProjects);
   $('btnImport').addEventListener('click', (e) => {
     e.stopPropagation();
     openImportMenu($('btnImport'));
@@ -2721,24 +2417,6 @@ function bindEvents() {
     if (btn) handleInspAction(btn.dataset.insp, btn);
   });
 
-  /* ---- projects screen */
-  projectsScreen.addEventListener('click', (e) => {
-    const menuBtn = e.target.closest('[data-proj-menu]');
-    if (menuBtn) {
-      e.stopPropagation();
-      openProjectMenu(menuBtn, menuBtn.dataset.projMenu);
-      return;
-    }
-    const card = e.target.closest('.project-card');
-    if (card) openProjectFromCard(card.dataset.project);
-  });
-  projectsScreen.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      const card = e.target.closest('.project-card');
-      if (card && !e.target.closest('[data-proj-menu]')) openProjectFromCard(card.dataset.project);
-    }
-  });
-
   /* ---- drag & drop */
   window.addEventListener('dragenter', (e) => {
     if (!isFileDrag(e)) return;
@@ -2788,7 +2466,7 @@ function bindEvents() {
     }
     if (e.key === 'Escape') {
       if (activeOverlay) {
-        if (activeOverlay.dismissible) closeOverlay();
+        (activeOverlay.requestClose || closeOverlay)();
         return;
       }
       if (store.selection.size || selectMode) endSelection();
@@ -2798,26 +2476,26 @@ function bindEvents() {
     const mod = e.ctrlKey || e.metaKey;
     const typing = isTypingTarget(e.target);
     const key = e.key.toLowerCase();
-    if (view === 'workspace' && mod && key === 'z') {
+    if (mod && key === 'z') {
       if (typing) return;
       e.preventDefault();
       if (e.shiftKey) store.redo();
       else store.undo();
       return;
     }
-    if (view === 'workspace' && mod && key === 'y') {
+    if (mod && key === 'y') {
       if (typing) return;
       e.preventDefault();
       store.redo();
       return;
     }
-    if (view === 'workspace' && mod && key === 'a') {
+    if (mod && key === 'a') {
       if (typing) return;
       e.preventDefault();
       store.selectAll();
       return;
     }
-    if (view === 'workspace' && mod && key === 'd') {
+    if (mod && key === 'd') {
       if (typing) return;
       const first = store.firstSelected;
       if (first) {
@@ -2827,7 +2505,7 @@ function bindEvents() {
       }
       return;
     }
-    if (view === 'workspace' && (e.key === 'Delete' || e.key === 'Backspace')) {
+    if (e.key === 'Delete' || e.key === 'Backspace') {
       if (typing) return;
       if (store.selection.size) {
         e.preventDefault();
@@ -2843,29 +2521,14 @@ async function init() {
   updateTopbar();
   setSaveState('saved');
 
-  await store.claimTab({ onlyTab: !!native }); // the mobile apps have no tabs
-  await store.loadProjects();
   const params = new URLSearchParams(window.location.search);
   const pid = params.get('projectId');
-
-  let opened = false;
+  await store.claimTab({ onlyTab: !!native }); // the mobile apps have no tabs
   if (pid) {
-    try {
-      opened = await store.openProject(pid);
-    } catch {
-      opened = false;
-    }
-  }
-
-  if (opened) {
-    view = 'workspace';
-  } else if (store.projects.length > 0 && !params.has('new')) {
-    view = 'projects';
-  } else {
-    await store.createProject('Untitled batch');
-    view = 'workspace';
-  }
-  applyView();
+    if (!(await store.openProject(pid, { resume: wasCutting(pid) }))) batchGone('This batch is no longer on this device.');
+  } else if (!params.has('new') && (await db.listProjects().catch(() => [])).length) {
+    location.replace('./index.html'); // the list of batches used to be here
+  } else await store.createProject();
 }
 
 init().catch((e) => {
@@ -2881,9 +2544,6 @@ init().catch((e) => {
 // Small debugging / test hook (used by automated smoke tests via CDP).
 window.__rePhotoroom = {
   store,
-  get view() {
-    return view;
-  },
   goBack,
   openExportModal,
   openFocusModal,

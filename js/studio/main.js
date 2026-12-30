@@ -2,6 +2,7 @@
 import { deepClone, timeAgo, uid } from '../util.js';
 import { isTouch, native, setupPlatform, showInstallHint } from '../platform.js';
 import { db as batchDb } from '../db.js';
+import { deleteBatch, renameBatch } from '../batches.js';
 import { host } from '../host.js';
 import { blobToCanvas, storeImage } from './render.js';
 import { newDoc, photoLayer } from './model.js';
@@ -231,31 +232,50 @@ function firstSteps() {
     <li><b>Export it</b><span>Save the picture and add it to your listing.</span></li></ol>`;
 }
 const STARTED = 're-photoroom.started';
-function isFirstVisit(designs) {
+function isFirstVisit(work) {
   try {
-    if (designs.length) localStorage.setItem(STARTED, '1');
+    if (work.length) localStorage.setItem(STARTED, '1');
     return !localStorage.getItem(STARTED);
   } catch {
-    return !designs.length;
+    return !work.length;
   }
 }
 
+const photoCount = (n) => `${n} photo${n === 1 ? '' : 's'}`;
+/** A saved design or batch on the home screen. */
+function card(w) {
+  const name = esc(w.name || 'Untitled batch');
+  return `<article class="project-card">${w.batch
+    ? `<a class="card-open" href="./batch.html?projectId=${encodeURIComponent(w.id)}" aria-label="Open batch ${name}"></a>`
+    : `<button class="card-open" data-open="${w.id}" aria-label="Open design ${name}"></button>`}
+        <div class="project-thumb">${w.thumb ? `<img src="${w.thumb}" alt="">` : `<span class="ph">${icon(w.batch ? 'batch' : 'image', 32)}</span>`}</div>
+        <button class="icon-btn sm pc-menu" data-${w.batch ? 'bmenu' : 'dmenu'}="${w.id}" aria-label="Options for ${name}">${icon('more', 15)}</button><div class="project-card-body"><div style="min-width:0"><div class="pc-name">${name}</div><div class="pc-meta">${w.batch ? `Batch · ${photoCount(w.count)}` : `Design · ${w.size}`} · ${timeAgo(w.updatedAt)}</div></div></div></article>`;
+}
+
+/** Everything saved on this device, newest first. */
+async function savedWork() {
+  const [designs, batches] = await Promise.all([sdb.all('designs'), batchDb.listProjects()].map((list) => list.catch((e) => (console.warn('Saved work could not be read', e), []))));
+  return [
+    ...designs.map((d) => ({ id: d.id, name: d.name, thumb: d.thumb, updatedAt: d.updatedAt, size: `${d.doc.w} × ${d.doc.h}` })),
+    ...batches.map((b) => ({ id: b.id, name: b.name, thumb: b.thumbnail, updatedAt: b.updatedAt, batch: true, count: Object.keys(b.state?.items || {}).length })),
+  ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+}
+
 async function renderHome() {
-  const designs = (await sdb.all('designs').catch(() => [])).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  const work = await savedWork();
   $('home').innerHTML = `<div class="home-inner">
     <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. No account needed, and nothing is uploaded unless you connect an AI service.</p></div>
       <div class="dropzone-actions"><button class="btn primary" data-home="photo">${icon('image', 17)} Choose photo</button>
         ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}
-        <a class="btn" id="openBatch" href="./batch.html" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
-    ${isFirstVisit(designs) ? firstSteps() : ''}
+        <a class="btn" id="openBatch" href="./batch.html?new" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
+    ${isFirstVisit(work) ? firstSteps() : ''}
     <h2 class="home-title">Tools</h2>
     <div class="home-tools${allTools ? ' all' : ''}">${TOOLS.slice(0, 6).map(toolButton).join('')}<div class="more-tools"><div>${TOOLS.slice(6).map(toolButton).join('')}</div></div>
       <button class="tools-toggle" data-home="tools"><span>${toolsLabel()}</span> ${icon('chevronDown', 16)}</button></div>
-    <h2 class="home-title">Your designs</h2>
-    ${designs.length
-      ? `<div class="projects-grid">${designs.map((d) => `<article class="project-card"><button class="card-open" data-open="${d.id}" aria-label="Open ${esc(d.name)}"></button><div class="project-thumb">${d.thumb ? `<img src="${d.thumb}" alt="" style="object-fit:contain">` : `<span class="ph">${icon('image', 32)}</span>`}</div>
-        <button class="icon-btn sm pc-menu" data-dmenu="${d.id}" aria-label="Options for ${esc(d.name)}">${icon('more', 15)}</button><div class="project-card-body"><div style="min-width:0"><div class="pc-name">${esc(d.name)}</div><div class="pc-meta">${d.doc.w} × ${d.doc.h} · ${timeAgo(d.updatedAt)}</div></div></div></article>`).join('')}</div>`
-      : '<p class="hint">Each photo you edit is saved here, so you can carry on later. Designs stay on this device only, and clearing this site’s data deletes them.</p>'}
+    <h2 class="home-title">Your work</h2>
+    ${work.length
+      ? `<div class="projects-grid">${work.map(card).join('')}</div>`
+      : '<p class="hint">Your designs and batches are saved here, so you can carry on later. They stay on this device only, and clearing this site’s data deletes them.</p>'}
     <p class="projects-foot"><button class="btn ghost sm" data-home="service">AI service settings</button></p></div>`;
 }
 
@@ -282,6 +302,28 @@ function designMenu(anchor, id) {
     { label: 'Delete', icon: 'trash', danger: true, action: () => update(async (rec) => {
       if (await askConfirm('Delete design?', `“${rec.name}” will be removed from this device. This cannot be undone.`)) await sdb.remove('designs', id);
     }) },
+  ]);
+}
+
+function batchMenu(anchor, id) {
+  const update = (fn) => async () => {
+    try {
+      const rec = await batchDb.getProject(id);
+      if (rec && (await fn(rec)) === false) return;
+    } catch (e) {
+      toast(e?.message || 'That did not work', 'danger', 5000);
+    }
+    await renderHome();
+  };
+  const name = (rec) => rec.name || 'Untitled batch';
+  openMenu(anchor, [
+    { label: 'Rename…', icon: 'edit', action: update(async (rec) => {
+      const next = await askText('Rename batch', 'Name', name(rec));
+      return !!next && renameBatch(id, next);
+    }) },
+    { label: 'Delete', icon: 'trash', danger: true, action: update(async (rec) => (
+      (await askConfirm('Delete batch?', `“${name(rec)}” and its ${photoCount(Object.keys(rec.state.items).length)} will be removed from this device. This cannot be undone.`)) && deleteBatch(id)
+    )) },
   ]);
 }
 
@@ -440,6 +482,7 @@ function bind() {
     }
     else if (d.open) (await openDesign(d.open)) || toast('That design could not be opened', 'danger');
     else if (d.dmenu) designMenu(b, d.dmenu);
+    else if (d.bmenu) batchMenu(b, d.bmenu);
     else if (d.home === 'service') connectDialog();
     else if (d.home === 'tools') toggleTools(b, !e.detail);
     else if (d.home) {
@@ -484,6 +527,8 @@ function bind() {
   });
   document.addEventListener('visibilitychange', () => document.hidden && E.flush());
   addEventListener('pagehide', () => E.flush());
+  // Back from Batch with this page kept as it was: the list may be out of date.
+  addEventListener('pageshow', (e) => e.persisted && document.body.dataset.view === 'home' && renderHome());
   if (!host) native?.onBack(goBack); // Batch passes it on
 }
 

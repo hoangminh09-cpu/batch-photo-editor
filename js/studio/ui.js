@@ -1,5 +1,5 @@
 /** Toasts, dialogs and file pickers for the Studio page. */
-import { escapeHtml, leave, showBackdrop, svgIcon } from '../util.js';
+import { dialogHtml, escapeHtml, leave, showBackdrop, svgIcon } from '../util.js';
 import { isIOS } from '../platform.js';
 
 export const $ = (id) => document.getElementById(id);
@@ -18,22 +18,24 @@ let modalClose = null;
 export const closeModal = () => modalClose?.();
 export const modalOpen = () => !!modalClose;
 
-/** Shows a dialog; returns its element. onClose runs however it is closed. */
-export function openModal(title, body, { foot = '', wide = false, onClose } = {}) {
+/**
+ * Shows a dialog; returns its element. onClose runs however it is closed.
+ * firm: a press beside it does nothing while this returns true. mayClose: asked before the user closes it.
+ */
+export function openModal(title, body, { foot = '', wide = false, onClose, firm, mayClose } = {}) {
   closeModal();
   const back = document.createElement('div');
   back.className = 'modal-backdrop';
-  back.innerHTML = `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${esc(title)}">
-    <div class="modal-head"><h2>${esc(title)}</h2><button class="icon-btn" data-close aria-label="Close">${icon('close', 18)}</button></div>
-    <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
+  back.innerHTML = dialogHtml(title, body, foot, wide);
   const before = document.activeElement;
   modalClose = () => {
+    if (mayClose && !mayClose()) return;
     modalClose = null;
     leave(back);
     before?.focus?.();
     onClose?.();
   };
-  back.addEventListener('pointerdown', (e) => e.target === back && closeModal());
+  back.addEventListener('pointerdown', (e) => e.target === back && !firm?.() && closeModal());
   back.addEventListener('click', (e) => e.target.closest('[data-close]') && closeModal());
   showBackdrop($('modalRoot'), back);
   return back;

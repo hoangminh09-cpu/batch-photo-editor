@@ -4,7 +4,8 @@ import { rubberPan } from '../rubber.js';
 import { matchGain } from '../draw.js';
 import { computeCutout, placeSubject, releaseCanvas } from '../imageproc.js';
 import { clamp, debounce, deepClone, uid } from '../util.js';
-import { haptic, isTouch, saveFiles, shareFiles, canShare } from '../platform.js';
+import { isTouch } from '../platform.js';
+import { openExport as openExportWindow } from '../export.js';
 import { sdb } from './db.js';
 import { alphaBox, copyCanvas, dropCastShadow, gaussian, inpaint, isOpaque, makeCanvas } from './fx.js';
 import { host } from '../host.js';
@@ -15,7 +16,7 @@ import {
 } from './render.js';
 import { madeFrom } from './in-batch.js';
 import { aiEnhance, cropTool, editCutout, retouch } from './tools.js';
-import { $, busy, closeModal, esc, openModal, toast } from './ui.js';
+import { $, busy, closeModal, openModal, toast } from './ui.js';
 
 export const ed = { doc: null, sel: null, zoom: 1, px: 0, py: 0, css: 1, listeners: [] };
 const events = new EventTarget();
@@ -795,7 +796,10 @@ export async function resizeTo(w, h, mode, zoomOut = 1) {
 /* -------------------------------------------------------------- export */
 const fileName = (s) => s.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').trim() || 'design';
 
-export async function exportBlob({ format = 'png', scale = 1, quality = 92 } = {}) {
+/** What Auto stands for. */
+const autoFormat = () => (ed.doc.bg.type === 'transparent' ? 'png' : 'jpg');
+
+async function exportBlob({ format = 'png', scale = 1, quality = 92 } = {}) {
   const flat = format === 'jpg';
   const c = await renderDoc(ed.doc, { scale, matte: flat ? '#ffffff' : null });
   const type = { png: 'image/png', jpg: 'image/jpeg', webp: 'image/webp' }[format];
@@ -804,62 +808,29 @@ export async function exportBlob({ format = 'png', scale = 1, quality = 92 } = {
   const size = [c.width, c.height];
   releaseCanvas(c);
   draw();
-  return { blob, name: `${fileName(ed.doc.name)}.${format}`, size };
+  return { blob, size };
 }
 
 export function openExport() {
   const { doc } = ed;
   const max = 4096 / Math.max(doc.w, doc.h);
-  const sizes = [0.5, 1, 2, 3].filter((s) => s <= Math.max(1, max));
-  const clip = !!(navigator.clipboard?.write && window.ClipboardItem);
-  const el = openModal('Export', `
-    <div class="grid-2"><div class="field"><label for="xFormat">Format</label><select class="input" id="xFormat">
-      <option value="png">PNG: keeps transparency</option><option value="jpg">JPG: smaller file</option><option value="webp">WebP: smallest file</option></select></div>
-    <div class="field"><label for="xScale">Size</label><select class="input" id="xScale">${sizes.map((s) => {
+  const auto = autoFormat();
+  openExportWindow({
+    dialogs: { open: openModal, close: closeModal },
+    toast,
+    name: doc.name,
+    auto,
+    sizes: [0.5, 1, 2, 3, 4].filter((s) => s <= Math.max(1, max)).map((s) => {
       const k = Math.min(s, max);
-      return `<option value="${s}" ${s === 1 ? 'selected' : ''}>${s}×: ${Math.round(doc.w * k)} × ${Math.round(doc.h * k)} px</option>`;
-    }).join('')}</select></div></div>
-    <div class="field hidden" id="xQualityRow"><label for="xQuality">Quality <span id="xQv">92</span></label><input type="range" id="xQuality" min="40" max="100" value="92"></div>
-    <p class="hint" id="xStatus" role="status">${esc(doc.name)}</p>`, {
-    foot: `${clip ? '<button class="btn" data-x="copy">Copy</button>' : ''}<button class="btn hidden" data-x="share">Share</button><button class="btn primary" data-x="save">Save</button>`,
-  });
-  const q = (s) => el.querySelector(s);
-  if (doc.bg.type !== 'transparent') q('#xFormat').value = 'jpg';
-  const sync = () => {
-    q('#xQualityRow').classList.toggle('hidden', q('#xFormat').value === 'png');
-    q('#xQv').textContent = q('#xQuality').value;
-  };
-  q('.modal-body').oninput = sync;
-  sync();
-  q('[data-x="share"]').classList.toggle('hidden', !isTouch || !canShare([{ blob: new Blob(['x'], { type: 'image/png' }), name: 'a.png' }]));
-  el.addEventListener('click', async (e) => {
-    const action = e.target.closest('[data-x]')?.dataset.x;
-    if (!action) return;
-    const buttons = el.querySelectorAll('[data-x]');
-    buttons.forEach((b) => (b.disabled = true));
-    q('#xStatus').textContent = 'Rendering…';
-    const opts = { format: action === 'copy' ? 'png' : q('#xFormat').value, scale: +q('#xScale').value, quality: +q('#xQuality').value };
-    try {
-      if (action === 'copy') {
-        // Safari needs the promise inside the item, created during the tap.
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': exportBlob(opts).then((r) => r.blob) })]);
-        toast('Copied to the clipboard', 'success');
-      } else {
-        const file = await exportBlob(opts);
-        if (action === 'share') {
-          if (!(await shareFiles([file], doc.name))) {
-            q('#xStatus').textContent = 'Not shared';
-            return;
-          }
-        } else toast(`Saved ${file.size.join(' × ')} px to ${await saveFiles([file], fileName(doc.name))}`, 'success', 5000);
-      }
-      haptic();
-      closeModal();
-    } catch (err) {
-      q('#xStatus').textContent = err?.message || 'Export failed';
-    } finally {
-      buttons.forEach((b) => (b.disabled = false));
-    }
+      return [s, `${s}×: ${Math.round(doc.w * k)} × ${Math.round(doc.h * k)} px`];
+    }),
+    async make({ name, format, scale, quality }) {
+      const type = format === 'auto' ? auto : format;
+      const { blob, size } = await exportBlob({ format: type, scale, quality });
+      const file = fileName(name || doc.name);
+      return { files: [{ blob, name: `${file}.${type}` }], name: file, size };
+    },
+    copy: (scale) => exportBlob({ scale }).then((r) => r.blob),
   });
 }
 

@@ -30,6 +30,11 @@ export function showBackdrop(root, backdrop) {
   root.append(backdrop);
 }
 
+/** A dialog with a title and a cross. Everything marked data-close closes it. */
+export const dialogHtml = (title, body, foot = '', wide = false) => `<div class="modal ${wide ? 'wide' : ''}" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
+    <div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="icon-btn" data-close aria-label="Close">${svgIcon('close', 18)}</button></div>
+    <div class="modal-body">${body}</div>${foot ? `<div class="modal-foot">${foot}</div>` : ''}</div>`;
+
 export function downloadBlob(blob, name) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');

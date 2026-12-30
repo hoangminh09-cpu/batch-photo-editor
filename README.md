@@ -1,9 +1,9 @@
 # re:Photoroom
 
-A product-photo editor for the web, Android and iOS, built as a clean-room study project. It opens on one home screen (`index.html`):
+A product-photo editor for the web, Android and iOS, built as a clean-room study project. It opens on one home screen (`index.html`), which also lists your saved work, designs and batches together:
 
 - **Choose photo**, **Take photo** or a **tool** opens the photo editor: one design at a time, with retouching, templates, resizing, collage and video.
-- **Batch edit** opens Batch (`batch.html`): up to 250 photos at once.
+- **Batch edit** starts a new batch (`batch.html`): up to 250 photos at once.
 
 In Batch you import a batch of photos, get automatic cut-outs, style one image and apply that look to the whole batch, then export everything. No server is involved, and the website needs no build step or dependencies.
 
@@ -17,7 +17,7 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 
 | Area | What it does |
 | --- | --- |
-| **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), and drag & drop of files or folders. Up to 250 images per project. |
+| **Import** | Images (PNG, JPG, WebP, AVIF, GIF, BMP), whole folders (each folder becomes a section), and drag & drop of files or folders. Up to 250 images per batch. |
 | **Auto cut-out** | Each image is processed in a 3-at-a-time queue. Plain studio backdrops are removed by colour, instantly. Any other background goes to a subject-detection model that runs on the device. For close-ups where the model finds no subject, the background colours are learned from neighbouring photos in the section and removed where they reach the photo's edge; otherwise the whole photo is kept. **Redo cut-out** (select photos, then *More*) runs the model again on existing photos. |
 | **Fix cut-out** | In a photo's menu, or in the bar when one photo is selected: tap the floor that was left and it goes, or tap a missing part to bring it back. *Smaller area* / *Larger area* change what a tap took; brushes do the rest. One undo step. |
 | **Photo editor** | **Edit in photo editor** in a photo's menu, or *Photo editor* above the panel, opens the photo in the full editor on top of the batch: drag, crop, retouch, templates, text behind the product. Changes save into the batch by themselves, at the photo's full size. The arrows go to the next photo; *Back to batch* returns with the photo selected, ready for *Apply to all*. The whole visit to a photo is one undo step. *Copy to your designs* makes a separate design instead. |
@@ -29,8 +29,8 @@ In Batch you import a batch of photos, get automatic cut-outs, style one image a
 | **Layers** | Text, rectangle, ellipse, star and image layers with position, size, rotation, opacity, fonts, colours, alignment and z-order. |
 | **Apply to all** | Copy the look (background, placement, output size, shadow, effects, layers) from one image to every other image, also over edits made by hand — or use *More → Copy look / Paste look* on a selection. One undo step reverts it. Retouching stays with its photo. |
 | **Selection** | Click, Ctrl/Cmd-click to toggle, Shift-click for range, Ctrl+A for all, a whole section from its menu, duplicate (Ctrl+D), delete, rename, quick look. On phones, tap **Select** or long-press a photo; the bottom bar then changes to Edit, Fix cut-out, Apply to all and More. |
-| **Projects** | Autosave to IndexedDB, project picker screen, rename, delete, and `?projectId=…` deep links. |
-| **Export** | PNG / JPG / WebP / auto format, optional 2–4× upscale, export all / selected / one section, live progress with cancel, waits for cut-outs that are still being made, and a single `.zip` download (built in JS, no libraries). |
+| **Saved batches** | Autosave to IndexedDB. The home screen lists them with your designs, newest first, and can rename and delete them. A new batch is saved with its first change, so empty ones do not pile up. Cut-outs that were interrupted by leaving go on when the batch is opened again. `?projectId=…` links open a batch directly. |
+| **Export** | The same window as in the photo editor. PNG / JPG / WebP / auto format, quality, optional 2–4× upscale, export all / selected / one section, live progress with cancel, waits for cut-outs that are still being made, and a single `.zip` download (built in JS, no libraries). |
 
 Keyboard shortcuts: `Ctrl/Cmd+Z` undo · `Ctrl/Cmd+Shift+Z` / `Ctrl+Y` redo · `Ctrl/Cmd+A` select all · `Ctrl/Cmd+D` duplicate · `Delete` delete selection · `Esc` clear selection / close dialogs.
 
@@ -60,7 +60,7 @@ The first photo without a plain backdrop asks which model to download:
 
 | Area | What it does |
 | --- | --- |
-| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. Tool shortcuts, your saved designs, and *Copy to your designs* in a Batch photo's menu. |
+| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. Tool shortcuts, your saved work, and *Copy to your designs* in a Batch photo's menu. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
 | **Photo tools** | Crop, replace, *Improve lighting* for dark photos, *Match background* (tints the photo like its background), and **Enhance** (sharpens, cleans up and enlarges small or blurry photos with AI on the device, with a before / after view). Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
@@ -71,7 +71,7 @@ The first photo without a plain backdrop asks which model to download:
 | **Resize** | 57 marketplace and social sizes; fit, fill, or expand the photo's backdrop. |
 | **Brand** (in *More*) | Colour palettes, logos and saved backgrounds. |
 | **Collage and video** | Photo collages; seven motions exported as MP4 or WebM, whichever the browser can record. |
-| **Editing** | Layers (hide, lock, reorder), pinch / drag / rotate, undo, autosave, export to PNG / JPG / WebP, share and copy. |
+| **Editing** | Layers (hide, lock, reorder), pinch / drag / rotate, undo, autosave, and the same export window as Batch, with share and copy. |
 
 ### Optional AI service
 
@@ -226,6 +226,7 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 - All links are relative (`./styles.css`, `./js/app.js`, …), so the app works under `https://<user>.github.io/<repo>/` as well as a custom domain.
 - The app writes only to browser-local storage (IndexedDB + a little `localStorage`), so each visitor has their own private projects.
 - The `?projectId=` deep link is a query string on `batch.html`, so no SPA 404 fallback is needed.
+- Old addresses keep working: `index.html?projectId=…` opens the batch, `studio.html` the design, and `batch.html` alone, which used to list the batches, leads to the home screen if there are any.
 
 ---
 
@@ -247,8 +248,10 @@ re-photoroom/
 ├── .nojekyll           Tells GitHub Pages to serve files untouched
 ├── README.md
 └── js/
-    ├── app.js          UI controller: grid, inspector tabs, modals, export, import, drag & drop
-    ├── store.js        BatchStore: projects, sections, queue, undo/redo, commands, ZIP export
+    ├── app.js          Batch: grid, inspector tabs, modals, import, drag & drop
+    ├── export.js       Export window, for Batch and the photo editor
+    ├── batches.js      Renames and deletes saved batches, for the home screen
+    ├── store.js        BatchStore: the open batch, sections, queue, undo/redo, commands, ZIP export
     ├── look.js         The look settings of a batch photo, and how older batches translate to them
     ├── look-controls.js   Effect and background controls, for both editors
     ├── layers.js       Draws text and shapes, and stores layers of the photo editor in a batch
