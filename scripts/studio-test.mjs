@@ -1657,6 +1657,33 @@ const scenarios = {
     return page;
   },
 
+  /** Work saved before both editors shared their look settings must not change. SAVE_LOOKS=1 records the pictures again. */
+  async oldLooks() {
+    const page = await open();
+    for (const kind of ['batch', 'design']) {
+      const file = join('scripts', 'looks', `${kind}.png`);
+      const save = process.env.SAVE_LOOKS === '1';
+      const then = save ? null : `data:image/png;base64,${(await readFile(file)).toString('base64')}`;
+      const r = await page.evaluate(async ([kind, then]) => {
+        const old = await import('/scripts/old-looks.js');
+        const now = kind === 'batch'
+          ? await old.batchSheet((await import('./js/imageproc.js')).renderItem)
+          : await old.designSheet(await import('./js/studio/render.js'));
+        return { url: now.url, cells: then && (await old.compareSheets(now, then)) };
+      }, [kind, then]);
+      const png = Buffer.from(r.url.split(',')[1], 'base64');
+      if (SHOTS) await writeFile(join(SHOTS, `old-${kind}.png`), png);
+      if (save) {
+        await writeFile(file, png);
+        continue;
+      }
+      const off = r.cells.filter((c) => c.most > 0).map((c) => `${c.name} ${c.differ.toFixed(1)}% (most ${c.most})`);
+      console.log(`  old ${kind}: ${off.join(', ') || 'identical'}`);
+      check(r.cells.every((c) => c.differ < 1.5), `saved work looks different: ${off.join(', ')}`);
+    }
+    return page;
+  },
+
   async fromBatch() {
     const page = await open();
     await page.goto(`${base}/batch.html`);
