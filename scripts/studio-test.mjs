@@ -1359,6 +1359,92 @@ const scenarios = {
     for (const n of ['tool-btn', 'swatch-btn', 'insp-tab', 'menu-item', 'tile-check', 'tile-menu-btn', 'icon-btn']) check([...seen].some((x) => x.includes(n)), `never pressed: ${n}`);
     return page;
   },
+  /** The floating glass bar of phones: it hides nothing, its pill follows, and its labels stay readable on white. */
+  async glassBar() {
+    const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
+    const page = await open({ ...pixel, viewport: { width: 360, height: 700 }, colorScheme: 'light' });
+    const cdp = await page.context().newCDPSession(page);
+    const clear = (value) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value }] });
+    await clear('no-preference'); // the computer's own setting may turn the glass off
+    const bar = (sel) => page.evaluate((s) => {
+      const el = document.querySelector(s);
+      const r = el.getBoundingClientRect();
+      const pill = getComputedStyle(el, '::before');
+      const on = el.querySelector('button:is(.active, .main):not(:disabled)')?.getBoundingClientRect();
+      const labels = [...el.querySelectorAll('span')].map((x) => x.getBoundingClientRect());
+      return {
+        left: r.left, right: innerWidth - r.right, under: innerHeight - r.bottom, top: r.top, filter: getComputedStyle(el).backdropFilter, shown: pill.opacity === '1',
+        off: on && Math.abs(r.left + parseFloat(pill.left) + parseFloat(pill.width) / 2 - on.left - on.width / 2),
+        tight: labels.some((l, i) => l.left < (i ? labels[i - 1].right + 2 : r.left + 8) || l.right > r.right - 8),
+      };
+    }, sel);
+    /** The lowest contrast of the labels, with plain white behind the bar. */
+    const contrast = async (sel) => {
+      await page.addStyleTag({ content: '.white-behind::after { content: ""; position: fixed; inset: 0; z-index: 29; background: #fff; } .white-behind .glass-bar button { opacity: 0; }' });
+      const marks = await page.locator(`${sel} button`).evaluateAll((l) => l.map((b) => { const r = b.lastElementChild.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 1, ink: getComputedStyle(b).color }; }));
+      await page.evaluate(() => document.body.classList.add('white-behind'));
+      await page.waitForTimeout(250);
+      const shot = (await page.screenshot({ scale: 'css' })).toString('base64');
+      await page.evaluate(() => document.body.classList.remove('white-behind'));
+      return page.evaluate(async ([data, list]) => {
+        const img = new Image();
+        img.src = `data:image/png;base64,${data}`;
+        await img.decode();
+        const c = Object.assign(document.createElement('canvas'), { width: img.width, height: img.height }).getContext('2d');
+        c.drawImage(img, 0, 0);
+        const light = (rgb) => rgb.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+        return Math.min(...list.map(({ x, y, ink }) => {
+          const [a, b] = [ink.match(/[\d.]+/g).slice(0, 3).map(Number), [...c.getImageData(x, y, 1, 1).data].slice(0, 3)].map(light);
+          return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+        }));
+      }, [shot, marks]);
+    };
+    const floats = async (where, sel) => {
+      const b = await bar(sel);
+      check(b.left >= 12 && Math.abs(b.left - b.right) < 1 && b.under >= 12 && b.filter.includes('blur'), `${where}: the bar should float: ${JSON.stringify(b)}`);
+      check(b.shown && b.off < 1 && !b.tight, `${where}: the pill or the labels are off: ${JSON.stringify(b)}`);
+      return b;
+    };
+
+    await page.begin('blank', 0);
+    await page.begin('shadows', 0);
+    await page.evaluate(() => { window.first = document.querySelector('#rail button'); });
+    for (const t of ['background', 'insert', 'more', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
+      await page.tab(t);
+      await page.waitForTimeout(450); // the pill slides
+      const b = await floats(t, '#rail');
+      const last = await page.evaluate(() => { const p = document.querySelector('#panel'); p.scrollTop = p.scrollHeight; return p.lastElementChild.getBoundingClientRect().bottom; });
+      check(last <= b.top, `${t}: the bar covers the end of the panel (${last} > ${b.top})`);
+    }
+    check(await page.evaluate(() => window.first === document.querySelector('#rail button')), 'the buttons should stay, or the pill cannot slide');
+    let least = await contrast('#rail');
+    check(least >= 4.5, `editor labels over white: ${least.toFixed(2)}`);
+    await page.shot('glass-editor');
+    await clear('reduce');
+    check((await bar('#rail')).filter === 'none', 'less transparency should give a solid bar');
+    await clear('no-preference');
+    await page.setViewportSize({ width: 740, height: 360 });
+    const side = await bar('#rail');
+    check(side.left === 0 && side.under === 0 && side.filter === 'none', `on its side, the phone should have the solid bar: ${JSON.stringify(side)}`);
+    await page.setViewportSize({ width: 360, height: 700 });
+
+    await page.goto(`${base}/batch.html`);
+    await page.waitForFunction(() => window.__rePhotoroom?.store.project);
+    check(!(await bar('#tabbar')).shown, 'an empty batch has nothing to export, so no pill');
+    await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(6)));
+    await page.waitForFunction(() => document.querySelectorAll('.tile').length === 6);
+    const { top } = await floats('batch', '#tabbar');
+    const end = await page.evaluate(() => { const g = document.querySelector('.grid-scroll'); g.scrollTop = g.scrollHeight; return Math.max(...[...document.querySelectorAll('.tile')].map((t) => t.getBoundingClientRect().bottom)); });
+    check(end <= top, `the bar covers the last photo (${end} > ${top})`);
+    await page.tap('[data-tabbar="select"]');
+    check(!(await bar('#tabbar')).shown, 'no pill until a photo is selected');
+    await page.locator('.tile').last().tap();
+    await floats('photo selected', '#tabbar');
+    least = await contrast('#tabbar');
+    check(least >= 4.5, `batch labels over white: ${least.toFixed(2)}`);
+    await page.shot('glass-batch');
+    return page;
+  },
   /** Menus grow out of their button, settle beside it and shrink back into it. */
   async menus() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];

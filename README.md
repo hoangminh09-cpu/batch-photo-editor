@@ -222,7 +222,7 @@ Then set **Settings → Pages → Source** to **GitHub Actions**.
 
 ### Notes for GitHub Pages
 
-- No build step and nothing loaded from other sites. The Archivo font is bundled in `fonts/` (SIL Open Font License). `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
+- No build step and nothing loaded from other sites. Text uses the device's own Helvetica, or Arial or Roboto where there is none. `sw.js` makes it work offline after the first load. `package.json` is only for the mobile apps.
 - All links are relative (`./styles.css`, `./js/app.js`, …), so the app works under `https://<user>.github.io/<repo>/` as well as a custom domain.
 - The app writes only to browser-local storage (IndexedDB + a little `localStorage`), so each visitor has their own private projects.
 - The `?projectId=` deep link is a query string on `batch.html`, so no SPA 404 fallback is needed.
@@ -243,7 +243,6 @@ re-photoroom/
 ├── native/bridge.js    Native features for the mobile apps
 ├── capacitor.config.json, android/, ios/   Native app projects
 ├── scripts/            Web build, icons, browser tests and their photos
-├── fonts/              Archivo, with its licence
 ├── models/             Cut-out models and ONNX Runtime Web, with licences
 ├── .nojekyll           Tells GitHub Pages to serve files untouched
 ├── README.md

@@ -622,7 +622,10 @@ function updateTabbar() {
   const html = tabs
     .map(([id, icon, label, off, main]) => `<button data-tabbar="${id}" class="${main ? 'main' : ''}" ${off ? 'disabled' : ''}>${svgIcon(icon, 22)}<span>${label}</span></button>`)
     .join('');
-  if (tabbar._html !== html) tabbar.innerHTML = tabbar._html = html;
+  if (tabbar._html === html) return;
+  tabbar.innerHTML = tabbar._html = html;
+  tabbar.style.setProperty('--n', tabs.length);
+  tabbar.style.setProperty('--at', tabs.findIndex((t) => t[4]));
 }
 
 function handleTabbar(id, btn) {

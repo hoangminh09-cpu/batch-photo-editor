@@ -500,7 +500,7 @@ export async function aiEnhance(source) {
         const px = w / canvas.getBoundingClientRect().width; // one screen pixel
         ctx.fillStyle = '#fff';
         ctx.fillRect(x - px, 0, 2 * px, h);
-        ctx.font = `600 ${13 * px}px Archivo, sans-serif`;
+        ctx.font = `700 ${13 * px}px "Helvetica Neue", Helvetica, Arial, sans-serif`;
         ctx.textBaseline = 'middle';
         for (const [label, side] of [['Before', -1], ['After', 1]]) {
           const tw = ctx.measureText(label).width + 16 * px;

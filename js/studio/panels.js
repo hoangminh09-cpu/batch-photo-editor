@@ -394,7 +394,13 @@ export function renderPanel() {
   if (!ed.doc) return;
   const sub = MORE.find(([id]) => id === ui.tab);
   const current = sub ? 'more' : ui.tab;
-  rail.innerHTML = TABS.map(([id, n, ic]) => `<button data-tab="${id}" class="${current === id ? 'active' : ''}" aria-pressed="${current === id}">${icon(ic, 20)}<span>${n}</span></button>`).join('');
+  // The same buttons stay, so that the pill of the glass bar can slide.
+  if (!rail.firstChild) rail.innerHTML = TABS.map(([id, n, ic]) => `<button data-tab="${id}">${icon(ic, 20)}<span>${n}</span></button>`).join('');
+  for (const b of rail.children) {
+    b.classList.toggle('active', b.dataset.tab === current);
+    b.setAttribute('aria-pressed', b.dataset.tab === current);
+  }
+  rail.style.setProperty('--at', TABS.findIndex(([id]) => id === current));
   const same = panel.dataset.tab === ui.tab;
   const { scrollTop } = panel;
   panel.innerHTML = (sub ? `<div class="panel-back"><button class="icon-btn" data-goto="more" title="Back to More" aria-label="Back to More">${icon('chevronDown', 18)}</button><h2>${sub[1]}</h2></div>` : '') + PANELS[ui.tab]();
@@ -702,6 +708,12 @@ export function focusText() {
 }
 
 export function bindPanels() {
+  // A phone held upright has the floating glass bar, see styles.css. Everything else keeps the solid one.
+  const upright = window.matchMedia('(max-width: 899px) and (orientation: portrait)');
+  const shape = () => rail.classList.toggle('glass-bar', upright.matches);
+  upright.addEventListener('change', shape);
+  shape();
+  rail.style.setProperty('--n', TABS.length);
   rail.addEventListener('click', (e) => {
     const b = e.target.closest('[data-tab]');
     if (b) setTab(b.dataset.tab);

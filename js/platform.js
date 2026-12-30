@@ -80,6 +80,7 @@ export function setupPlatform() {
     requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
   });
   document.documentElement.classList.toggle('is-native', isNative);
+  document.documentElement.classList.toggle('is-ios', isIOS);
   document.documentElement.classList.toggle('is-touch', isTouch);
   if (isNative || isTouch) navigator.storage?.persist?.().catch(() => {});
   if (!isNative && 'serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});

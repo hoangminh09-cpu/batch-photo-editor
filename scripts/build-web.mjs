@@ -9,7 +9,7 @@ const site = process.argv.includes('--site');
 const out = site ? 'site' : 'www';
 await rm(out, { recursive: true, force: true });
 await mkdir(out);
-for (const path of ['js', 'models', 'icons', 'fonts', 'styles.css', 'studio.css', 'tool.css', 'manifest.webmanifest']) await cp(path, `${out}/${path}`, { recursive: true });
+for (const path of ['js', 'models', 'icons', 'styles.css', 'studio.css', 'tool.css', 'manifest.webmanifest']) await cp(path, `${out}/${path}`, { recursive: true });
 if (site) {
   for (const path of ['index.html', 'batch.html', 'studio.html', 'sw.js', '.nojekyll']) await cp(path, `site/${path}`);
   console.log('Built site/');

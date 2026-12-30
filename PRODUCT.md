@@ -67,7 +67,7 @@ The editing runs on the user's own device. Photos are not uploaded, there is no 
 
 - The working app itself, its feature list and its documented limits in `README.md`.
 - Browser checks in `scripts/smoke-test.mjs` and `scripts/studio-test.mjs`, with images supplied by `scripts/test-photos.js`.
-- Model and font licences in `models/LICENSES.txt` and `fonts/LICENSE.txt`.
+- Model licences in `models/LICENSES.txt`.
 - The repository contains no testimonials, user numbers, reviews, press or benchmarks. Do not invent any.
 
 ## Product Principles
