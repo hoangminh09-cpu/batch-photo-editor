@@ -6,25 +6,47 @@
 .tool-head .btn { flex: none; height: 44px; padding: 0 18px; }
 .tool-head h2 { flex: 0 1 auto; display: block; margin: 0 auto; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 44px; font-size: var(--text-md); font-weight: 600; }
 .tool-head .btn.primary, .tool-head .btn.primary:hover:not(:disabled), .tool-head .btn.primary:active:not(:disabled) { background: var(--highlight); color: var(--on-highlight); border-color: var(--highlight); }
-.tool-stage { flex: 1; min-height: 0; padding-top: 52px; /* the controls, see roomIn() in util.js */ position: relative; overflow: hidden; display: grid; place-content: center; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
+.tool-stage { flex: 1; min-height: 0; padding: 52px 0 var(--foot-h, 0px); /* the controls, see roomIn() in util.js */ position: relative; overflow: hidden; display: grid; place-content: center; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .tool-stage canvas { background: repeating-conic-gradient(#c6c6c6 0 25%, #ececec 0 50%) 0 0 / 18px 18px; }
 .tool .handoff { --veil: var(--tool-foot); --sheen: 0.25; }
 .tool .handoff.part { background: none; --sheen: 0.7; }
 .tool-cursor { position: absolute; z-index: 1; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
-.tool-foot { background: var(--tool-foot); padding: 16px calc(16px + var(--safe-right)) calc(14px + var(--safe-bottom)) calc(16px + var(--safe-left)); display: flex; flex-direction: column; gap: 10px; align-items: center; border-radius: 28px 28px 0 0; z-index: 1; }
-.tool-foot > * { width: 100%; max-width: 640px; }
-.tool-foot .seg { background: var(--tool-control); }
-.tool-foot .seg button { color: var(--on-nav); flex: 1 0 auto; }
-.tool-foot .seg button:hover { color: #fff; }
-.tool-foot .seg button.active { background: #fff; color: #1c1c1c; }
-.tool-foot .hint { color: var(--on-nav); margin: 0; }
-.tool-foot .btn { background: var(--tool-control); border-color: var(--tool-line); color: #fff; }
-.tool-foot .btn:hover:not(:disabled), .tool-foot .btn:active:not(:disabled) { background: var(--nav-hover); border-color: var(--on-nav); }
-.tool-row { display: flex; gap: 16px; align-items: center; }
-.tool-slider { flex: 1; min-width: 0; font-size: var(--text-sm); font-weight: 500; color: var(--on-nav); }
-.tool input[type='range']::-webkit-slider-runnable-track { background: var(--tool-line); }
+/* The controls float over the photo, which rests above them and runs on behind them when zoomed. Between them, the photo takes the taps. */
+.tool-foot { position: absolute; z-index: 1; inset: auto 0 0; padding: 0 var(--bar-side) var(--bar-gap); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; justify-content: safe flex-end; gap: 8px; pointer-events: none; }
+.tool-foot > * { width: 100%; max-width: 440px; }
+.tool-foot :is(.tool-card, .bar-glass, .glass-bar) { pointer-events: auto; }
+.tool-foot .glass-bar { position: relative; bottom: auto; margin: 0; flex: none; }
+/* White, as a darker pill would not show on this black. */
+.tool-foot .glass-bar::before { background: #fff; transition: left var(--press); }
+.tool-foot .glass-bar button { transition: color var(--fast), scale var(--press); }
+.tool-foot .glass-bar button.active { color: #1c1c1c; }
+.tool-foot .glass-bar button.active:focus-visible { outline-color: #1c1c1c; }
+.tool-foot .glass-bar:not(:has(svg)) { height: 52px; }
+.tool-foot .glass-bar:not(:has(svg)) span { height: auto; font-size: var(--text-md); }
+/* What a mode needs: a hint or sliders. Room for two lines or a slider, so the photo does not jump. */
+.tool-card { display: flex; align-items: center; justify-content: center; gap: 20px; min-height: 68px; margin: 0; padding: 6px 20px; font-size: var(--text-sm); line-height: 1.45; text-align: center; text-wrap: balance; }
+p.tool-card { padding-block: 12px; }
+.tool-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.tool-row > .bar-glass { flex: none; }
+.tool-row .bar-glass .btn { height: 44px; padding: 0 14px; border: 0; background: none; color: inherit; }
+.tool-foot .btn:disabled { opacity: 0.45; }
+/* Fix cut-out: the bar between two round buttons, and one thing at a time above it. That room is kept, so the photo does not jump. */
+.tool-foot:has(.tool-bar) { min-height: calc(var(--bar-h) + 8px + 68px + var(--bar-gap)); }
+.tool-bar { display: flex; gap: 8px; }
+.tool-bar .glass-bar { flex: 1; width: auto; }
+.tool-bar > .btn { flex-direction: column; gap: 3px; width: var(--bar-h); height: var(--bar-h); padding: 0; font-size: 11px; font-weight: 500; line-height: 14px; }
+.tool-bar > .btn.bar-glass[aria-expanded='true'] { background: #fff; color: #1c1c1c; }
+/* Only for screen readers when it is empty or something else has its place. */
+.tool-status:empty, :is(.tool-card, .tool-row):not(.hidden) ~ .tool-status { position: absolute; opacity: 0; pointer-events: none; }
+.tool-foot:has([aria-haspopup][aria-expanded='true']) > :is(.tool-card, .tool-row) { visibility: hidden; } /* the menu takes its place */
+.tool-foot :is(.tool-card[data-for], [data-for] > .bar-glass) { transition: opacity var(--fast), scale var(--press); }
+@starting-style { .tool-foot :is(.tool-card[data-for], [data-for] > .bar-glass) { opacity: 0; scale: calc(1 - 0.04 * var(--move)); } }
+/* The dialog has the title for screen readers. */
+.tool:has(.tool-bar) .tool-head :is(h2, [data-t='undo']:disabled) { visibility: hidden; }
+.tool-slider { display: block; flex: 1; min-width: 0; font-weight: 500; text-align: left; }
+.tool input[type='range']::-webkit-slider-runnable-track { background: rgb(255 255 255 / 0.7); }
 .tool input[type='range']::-webkit-slider-thumb { background: #fff; border-color: #fff; }
-.tool input[type='range']::-moz-range-track { background: var(--tool-line); }
+.tool input[type='range']::-moz-range-track { background: rgb(255 255 255 / 0.7); }
 .tool input[type='range']::-moz-range-thumb { background: #fff; border-color: #fff; }
 
 /* The photo editor on top of Batch */
@@ -39,26 +61,20 @@
 .busy.on-photo > div { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
 
 /* AI enhance */
-.enhance-status { color: #fff; font-size: var(--text-md); font-weight: 700; margin-bottom: 8px; font-variant-numeric: tabular-nums; }
+.enhance-status { font-size: var(--text-md); font-weight: 700; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
 /* Both states take the same room, so the photo stays still when it is done. */
-.enhance { display: grid; align-items: start; }
+.enhance { display: grid; padding-block: 12px; }
 .enhance > div { grid-area: 1 / 1; min-width: 0; }
 .enhance > .hidden { display: block !important; visibility: hidden; }
-.enhance-result .tool-row { margin-bottom: 8px; }
+.enhance p { margin: 0; }
 
-.tool-foot .tool-status { flex: 1 1 180px; min-height: 2.9em; } /* room for two lines, so the photo does not jump */
-.tool-foot .btn:disabled { opacity: 0.45; }
-
-@media (max-width: 899px) {
-  .tool-row { flex-wrap: wrap; gap: 8px 14px; }
-}
 @media (max-width: 360px) {
-  .tool-foot .seg button { padding: 0 3px; }
+  .tool-row .bar-glass .btn { padding: 0 9px; }
 }
 /* Phone on its side: the photo left, controls right, or the photo has no height left. */
 @media (max-width: 960px) and (orientation: landscape) and (max-height: 560px) {
   .tool { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) calc(min(340px, 46%) + var(--safe-right)); }
   .tool-head { grid-column: 1 / -1; }
-  .tool-foot { margin-top: 56px; border-radius: 28px 0 0 0; padding-left: 16px; overflow-y: auto; }
-  .tool-foot .seg:has(> :nth-child(4):last-child) button { flex-basis: 40%; } /* two by two */
+  .tool-stage { padding-bottom: 0; }
+  .tool-foot { position: static; margin-top: 52px; padding: 8px calc(12px + var(--safe-right)) var(--bar-gap) 12px; overflow-y: auto; }
 }

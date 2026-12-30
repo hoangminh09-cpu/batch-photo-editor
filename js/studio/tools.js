@@ -1,6 +1,8 @@
 /** Full-screen pixel tools: Fix cut-out, Retouch, Enhance and Crop. */
 import { clamp, holdFocus, roomIn } from '../util.js';
+import { bend } from '../glass.js';
 import { handoff } from '../handoff.js';
+import { openMenu } from '../menu.js';
 import { isTouch, keepAwake } from '../platform.js';
 import { rubberPan } from '../rubber.js';
 import { pickedAlpha, releaseCanvas } from '../imageproc.js';
@@ -25,6 +27,8 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
     el.classList.remove('hidden');
     el.ariaLabel = title;
     const release = holdFocus(el);
+    // Phones bend only the bar, as in platform.js.
+    for (const x of el.querySelectorAll(isTouch ? '.glass-bar' : '.glass-bar, .bar-glass, .tool-card')) bend(x);
     const stage = el.querySelector('.tool-stage');
     const canvas = el.querySelector('canvas');
     const k = Math.min(1, maxView / Math.max(width, height));
@@ -37,6 +41,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
     };
     const pan = rubberPan(place);
     const layout = () => {
+      stage.style.setProperty('--foot-h', `${api.$('.tool-foot').offsetHeight}px`); // the photo rests above the controls
       const r = roomIn(stage);
       view.fit = Math.min((r.width - 32) / width, (r.height - 32) / height);
       const s = view.fit * view.zoom;
@@ -89,7 +94,7 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) };
     };
     stage.onpointerdown = (e) => {
-      if (e.button) return;
+      if (e.button || api.$('.menu')) return; // that tap only closes the menu
       e.preventDefault();
       stage.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -148,14 +153,20 @@ function openTool(title, width, height, controls, setup, maxView = 1400) {
 
 const slider = (id, label, min, max, value) =>
   `<label class="tool-slider">${label}<input type="range" id="${id}" min="${min}" max="${max}" value="${value}"></label>`;
-const seg = (items, current) =>
-  `<div class="seg" role="group">${items.map(([id, label]) => `<button data-mode="${id}" class="${id === current ? 'active' : ''}">${label}</button>`).join('')}</div>`;
+/** The glass bar with the modes. The first is on. */
+const modeBar = (items) =>
+  `<div class="glass-bar" role="group" style="--n:${items.length}">${items.map(([id, label, ic], i) => `<button data-mode="${id}" class="${i ? '' : 'active'}" aria-pressed="${!i}">${ic ? icon(ic, 23) : ''}<span>${label}</span></button>`).join('')}</div>`;
 
-function bindSeg(api, onPick) {
-  api.$('.seg').onclick = (e) => {
+function bindModes(api, onPick) {
+  const bar = api.$('.glass-bar');
+  bar.onclick = (e) => {
     const b = e.target.closest('[data-mode]');
     if (!b) return;
-    api.el.querySelectorAll('[data-mode]').forEach((x) => x.classList.toggle('active', x === b));
+    [...bar.children].forEach((x, i) => {
+      x.classList.toggle('active', x === b);
+      x.setAttribute('aria-pressed', x === b);
+      if (x === b) bar.style.setProperty('--at', i);
+    });
     onPick(b.dataset.mode);
   };
 }
@@ -205,48 +216,58 @@ export async function editCutout(src, mask, makeAuto) {
   let cur = mask ? copyCanvas(mask, W, H) : full();
   let untouched = !mask;
   const history = [];
-  let mode = 'smartErase';
+  let mode = 'erase';
   let last = null;
   const long = Math.max(W, H);
   let picker = null;
 
   const out = await openTool(
     'Fix cut-out', W, H,
-    `${seg([['smartErase', 'Tap to erase'], ['smartRestore', 'Tap to restore'], ['erase', 'Erase'], ['restore', 'Restore']], mode)}
-     <div class="tool-row" data-for="tap"><button class="btn sm" id="tLess" disabled>Smaller area</button><button class="btn sm" id="tMore" disabled>Larger area</button><p class="hint tool-status" role="status"></p></div>
-     <div class="tool-row hidden" data-for="colour">${slider('tTol', 'Tap sensitivity', 2, 80, 22)}</div>
-     <div class="tool-row hidden" data-for="brush">${slider('tSize', 'Brush size', 1, 100, 25)}${slider('tSoft', 'Soft edge', 0, 100, 20)}</div>
-     <div class="tool-row"><button class="btn sm" id="tAuto">Automatic</button><button class="btn sm" id="tNone">Whole photo</button><p class="hint">Pinch or scroll to zoom.</p></div>`,
+    `<div class="tool-card hidden" data-for="brush">${slider('tSize', 'Brush size', 1, 100, 25)}${slider('tSoft', 'Soft edge', 0, 100, 20)}</div>
+     <div class="tool-card hidden" data-for="colour">${slider('tTol', 'Tap sensitivity', 2, 80, 22)}</div>
+     <div class="tool-row hidden" data-for="area"><div class="bar-glass"><button class="btn" id="tLess" aria-label="Smaller area">Smaller</button><button class="btn" id="tMore" aria-label="Larger area">Larger</button></div></div>
+     <p class="tool-card tool-status" role="status"></p>
+     <div class="tool-bar"><button class="btn bar-glass" id="tBrush" aria-expanded="false">${icon('brush', 23)}Brush</button>
+       ${modeBar([['erase', 'Erase', 'eraser'], ['restore', 'Restore', 'plusCircle']])}
+       <button class="btn bar-glass" id="tReset" aria-haspopup="menu" aria-expanded="false">${icon('retry', 23)}Reset</button></div>`,
     (api) => {
       const { ctx, canvas } = api;
       const size = () => ((+api.$('#tSize').value / 100) ** 1.6 * 0.35 + 0.004) * long;
-      const smart = () => mode.startsWith('smart');
-      cursorRing(api, () => (smart() ? 0 : size()));
+      cursorRing(api, size);
       const undoBtn = api.$('[data-t="undo"]');
       const status = (text) => active === api && (api.$('.tool-status').textContent = text);
-      const tapHint = () => (mode === 'smartErase' ? 'Tap what should go, such as the floor.' : 'Tap a part that is missing.');
+      let fresh = true; // nothing done yet
+      let saved = true; // the model is on this device
+      const hint = () => status(!fresh ? '' : `${mode === 'erase' ? 'Tap what should go, or paint over it.' : 'Tap what is missing, or paint it back.'} ${saved || picker.ready() ? 'Pinch or scroll to zoom.' : 'The first tap downloads up to 29 MB, once.'}`);
       let byColour = false; // the model cannot run here
       let picking = false;
+      let brushOpen = false;
       let choice = null; // the last tap: its areas and the one in use
+      /** One thing at a time above the bar. With none of these, there is room for the status. */
+      const showControls = () => {
+        const now = brushOpen ? 'brush' : byColour ? 'colour' : choice?.list.length > 1 && 'area';
+        api.el.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== now));
+        api.$('#tBrush').ariaExpanded = brushOpen;
+      };
       const setChoice = (c) => {
         choice = c;
         api.$('#tLess').disabled = !(c?.at > 0);
         api.$('#tMore').disabled = !(c && c.at < c.list.length - 1);
+        showControls();
       };
-      const showControls = () => {
-        const now = !smart() ? 'brush' : byColour ? 'colour' : 'tap';
-        api.el.querySelectorAll('[data-for]').forEach((x) => x.classList.toggle('hidden', x.dataset.for !== now));
-      };
-      picker = openPicker(src, (text) => status(text || tapHint()));
-      status(tapHint());
-      pickerSaved().then((saved) => {
+      picker = openPicker(src, (text) => (text ? status(text) : hint()));
+      hint();
+      pickerSaved().then((yes) => {
         if (active !== api) return;
+        saved = yes;
         // Getting ready now saves waiting at the first tap, but a download waits until it is needed.
         if (saved) picker.start().catch(() => {});
-        else status(`${tapHint()} The first tap downloads up to 29 MB, once.`);
+        else hint();
       });
 
       const snapshot = () => {
+        fresh = false;
+        status('');
         setChoice(null);
         history.push([copyCanvas(cur), untouched]);
         if (history.length > HISTORY) history.shift();
@@ -292,7 +313,9 @@ export async function editCutout(src, mask, makeAuto) {
       };
       const tap = async (p) => {
         if (picking || p.x < 0 || p.y < 0 || p.x >= W || p.y >= H) return;
-        const erase = mode === 'smartErase';
+        const erase = mode === 'erase';
+        brushOpen = false;
+        showControls();
         if (!byColour) {
           picking = true;
           const find = () => picker.pick(p.x, p.y);
@@ -310,12 +333,15 @@ export async function editCutout(src, mask, makeAuto) {
           }
           if (active !== api) return;
           if (!byColour) {
-            if (!found.list.length) return status('Nothing found there. Try another spot, or the brush.');
+            if (!found.list.length) {
+              setChoice(null);
+              return status('Nothing found there. Tap another spot, or paint over it.');
+            }
             snapshot();
             const point = { x: p.x / W, y: p.y / H };
             applyArea(found.list[found.best], point, erase);
             setChoice({ list: found.list, at: found.best, point, erase });
-            return status('Not right? Try a smaller or larger area, or tap again.');
+            return status(`${erase ? 'Erased' : 'Restored'}. ${found.list.length > 1 ? 'Smaller and Larger change the area.' : 'Not right? Undo it and tap another spot.'}`);
           }
         }
         snapshot();
@@ -329,64 +355,75 @@ export async function editCutout(src, mask, makeAuto) {
       };
       api.$('#tLess').onclick = resize(-1);
       api.$('#tMore').onclick = resize(1);
-      let moved = 0;
+      let from = null; // where the finger went down
+      let painting = false;
       api.onDown = (p, e) => {
+        if (picking) return;
         last = p;
-        moved = 0;
-        api.from = [e.clientX, e.clientY];
-        if (smart()) return;
-        snapshot();
-        paint(p, p);
+        from = [e.clientX, e.clientY];
+        painting = false;
       };
       api.onMove = (p, e) => {
         if (!last) return;
-        moved = Math.max(moved, Math.hypot(e.clientX - api.from[0], e.clientY - api.from[1]));
-        if (smart()) return;
+        if (!painting) {
+          // It is a tap until it moves further than a finger shakes.
+          if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) < (e.pointerType === 'mouse' ? 4 : 12)) return;
+          painting = true;
+          snapshot();
+        }
         paint(last, p);
         last = p;
       };
       api.onUp = () => {
         const p = last;
         last = null;
-        if (p && smart() && moved < 12) tap(p);
+        if (p && !painting) tap(p);
       };
       api.onUndo = () => {
         if (!history.length || picking) return;
         [cur, untouched] = history.pop();
+        status('');
         setChoice(null);
         undoBtn.disabled = !history.length;
         api.redraw();
       };
       api.onAbort = () => {
+        if (last && painting) api.onUndo();
         last = null;
-        if (!smart()) api.onUndo();
       };
       api.onDone = () => picking || api.close(untouched ? 'none' : cur);
-      bindSeg(api, (m) => {
+      bindModes(api, (m) => {
         mode = m;
         setChoice(null);
-        showControls();
-        if (picker.ready()) status(tapHint());
+        hint();
       });
-      api.$('#tNone').onclick = () => {
+      api.$('#tBrush').onclick = () => {
+        brushOpen = !brushOpen;
+        showControls();
+      };
+      const wholePhoto = () => {
         if (picking) return;
         snapshot();
         cur = full();
         untouched = true;
         api.redraw();
       };
-      api.$('#tAuto').onclick = async () => {
+      const automatic = async () => {
         if (picking) return;
         picker.rest(); // makes room for the cut-out model
         const label = 'Finding the subject…';
         const auto = await busy(label, makeAuto, { over: () => api.shimmer({ label }) });
         if (active !== api) return;
-        status(tapHint());
+        hint();
         if (!auto) return;
         snapshot();
         cur = copyCanvas(auto, W, H);
         api.redraw();
       };
+      api.$('#tReset').onclick = (e) => openMenu(e.currentTarget, [
+        { label: 'Automatic cut-out', icon: 'sparkles', action: automatic },
+        { label: 'Whole photo', icon: 'image', action: wholePhoto },
+      ]);
     },
   );
   picker.rest();
@@ -405,7 +442,8 @@ export function retouch(source) {
   let painted = false;
   return openTool(
     'Retouch', W, H,
-    `<div class="tool-row">${slider('tSize', 'Brush size', 1, 100, 30)}</div><p class="hint">Paint over anything you want gone, then let go. Several small strokes work better than one large one.</p>`,
+    `<p class="tool-card">Paint over anything you want gone, then let go. Several small strokes work better than one large one.</p>
+     <div class="tool-card">${slider('tSize', 'Brush size', 1, 100, 30)}</div>`,
     (api) => {
       const { ctx, canvas } = api;
       const size = () => ((+api.$('#tSize').value / 100) ** 1.6 * 0.3 + 0.006) * long;
@@ -472,10 +510,10 @@ export async function aiEnhance(source) {
   const allowSleep = await keepAwake();
   const out = await openTool(
     'Enhance', W, H,
-    `<div class="enhance"><div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div>
-      <p class="hint">Runs on this device and can take a few minutes on a phone. The first use downloads up to 34 MB. Keep this page open.</p></div>
-    <div class="enhance-result hidden"><div class="tool-row">${slider('tStrength', 'Strength', 0, 100, 70)}</div>
-      <p class="hint">Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div></div>`,
+    `<div class="tool-card enhance"><div class="enhance-run"><div class="enhance-status" role="status"><span>Starting…</span></div>
+      <p>Runs on this device and can take a few minutes on a phone. The first use downloads up to 34 MB. Keep this page open.</p></div>
+    <div class="enhance-result hidden">${slider('tStrength', 'Strength', 0, 100, 70)}
+      <p>Drag across the photo to compare. Pinch or scroll to zoom. AI redraws fine detail, so check logos, small text and fabric before you use it.</p></div></div>`,
     (api) => {
       const { ctx, canvas } = api;
       const done = api.$('[data-t="done"]');
@@ -574,7 +612,7 @@ export function cropTool(src, start) {
   let box = { ...(start || { x: 0, y: 0, w: 1, h: 1 }) };
   let ratio = 0;
   let drag = null;
-  return openTool('Crop', W, H, `${seg(RATIOS, 'free')}<div class="tool-row"><button class="btn sm" id="tReset">Whole photo</button><p class="hint">Drag the corners or edges to resize, the middle to move.</p></div>`, (api) => {
+  return openTool('Crop', W, H, `<p class="tool-card">Drag the corners or edges to resize, the middle to move.</p><div class="tool-row"><button class="btn bar-glass" id="tReset">Whole photo</button></div>${modeBar(RATIOS)}`, (api) => {
     const { ctx, canvas } = api;
     api.redraw = () => {
       const { width: w, height: h } = canvas;
@@ -658,7 +696,7 @@ export function cropTool(src, start) {
       api.redraw();
     };
     api.onUp = api.onAbort = () => (drag = null);
-    bindSeg(api, (m) => {
+    bindModes(api, (m) => {
       ratio = m === 'free' ? 0 : +m;
       fitRatio();
       api.redraw();

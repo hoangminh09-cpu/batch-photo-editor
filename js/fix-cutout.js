@@ -28,7 +28,7 @@ export async function fixCutout(source, cutout, over) {
   const [photo, mask] = opened;
   const out = await editCutout(photo, mask, async () => {
     const r = await computeCutout(source);
-    if (!r.ok) throw new Error('No clear subject found. Try “Tap to erase” or the brush.');
+    if (!r.ok) throw new Error('No clear subject found. Tap what should go, or paint over it.');
     return copyCanvas(await toCanvas(r.blob));
   });
   releaseCanvas(photo);

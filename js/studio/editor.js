@@ -648,7 +648,7 @@ export async function removeBackground(l = mainSubject(ed.doc), finish) {
     commit();
     return true;
   });
-  if (res === false) toast('No clear background found to remove. Use “Cut out by hand” with “Tap to erase” or the brush.', 'warning', 7000);
+  if (res === false) toast('No clear background found to remove. Use “Cut out by hand” and tap or paint over what should go.', 'warning', 7000);
   return !!res;
 }
 
@@ -671,7 +671,7 @@ export async function openCutout(l) {
   const mask = l.maskId ? await loadImage(l.maskId) : null;
   const out = await editCutout(src, mask, async () => {
     const r = await autoMask(l.srcId);
-    if (!r.ok) throw new Error('No clear subject found. Try the brush or “Tap to erase”.');
+    if (!r.ok) throw new Error('No clear subject found. Tap what should go, or paint over it.');
     return r.mask;
   });
   const layer = layerById(l.id);

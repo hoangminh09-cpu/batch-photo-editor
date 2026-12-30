@@ -713,11 +713,11 @@ async function refreshStage() {
 /** Android back button. */
 function goBack() {
   if (inPlace) return inPlace.frame.contentWindow.__studio?.goBack() ?? true;
+  if (closeMenu()) return true;
   if (editingCutout()) {
     cutoutEditor.cancelTool();
     return true;
   }
-  if (closeMenu()) return true;
   if (activeOverlay) (activeOverlay.requestClose || closeOverlay)();
   else if (editorOpen()) closeEditor();
   else if (store.selection.size || selectMode) endSelection();

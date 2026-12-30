@@ -82,7 +82,7 @@ export function openMenu(anchor, items) {
     list.append(b);
   }
   menu.tabIndex = -1;
-  document.body.append(menu);
+  (anchor.closest('.tool') || document.body).append(menu); // the photo tools are always dark
   anchor.ariaExpanded = 'true';
   const from = boxOf(anchor);
   const rest = restBox(menu, from, anchor);

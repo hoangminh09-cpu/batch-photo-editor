@@ -883,7 +883,6 @@ const scenarios = {
     await page.idle();
     await page.click('[data-act="cutout"]');
     await page.waitForSelector('.tool-stage > canvas');
-    await page.click('#tool [data-mode="smartErase"]');
     const cb = await page.locator('.tool-stage > canvas').boundingBox();
     await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.45);
     await page.waitForSelector('#tool [data-t="undo"]:enabled', { timeout: 60000 });
@@ -1576,9 +1575,9 @@ const scenarios = {
       };
     }, sel);
     /** The lowest contrast of the labels, with this colour behind the bar. */
-    const contrastOver = async (sel, colour) => {
-      const marks = await page.locator(`${sel} button`).evaluateAll((l) => l.map((b) => { const r = b.lastElementChild.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 1, ink: getComputedStyle(b).color }; }));
-      const plate = await page.addStyleTag({ content: `body::after { content: ""; position: fixed; inset: 0; z-index: 29; background: ${colour}; } .glass-bar button { opacity: 0; }` });
+    const contrastOver = async (texts, colour) => {
+      const marks = await page.locator(texts).evaluateAll((l) => l.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 1, ink: getComputedStyle(el).color }; }));
+      const plate = await page.addStyleTag({ content: `body::after, .tool-stage::after { content: ""; position: fixed; inset: 0; z-index: 29; background: ${colour}; } .tool-stage::after { z-index: 0; } .glass-bar *, .tool-foot * { color: transparent !important; transition: none !important; }` });
       await page.waitForTimeout(60);
       const shot = (await page.screenshot({ scale: 'css' })).toString('base64');
       await plate.evaluate((el) => el.remove());
@@ -1595,14 +1594,14 @@ const scenarios = {
         }));
       }, [shot, marks]);
     };
-    /** Labels must reach 4.5:1 over the hardest backgrounds, in light and dark. */
-    const readable = async (sel) => {
+    /** Text must reach 4.5:1 over the hardest backgrounds, in light and dark. */
+    const readable = async (texts) => {
       for (const scheme of ['light', 'dark']) {
         await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }, { name: 'prefers-color-scheme', value: scheme }] });
         await page.waitForTimeout(400);
         for (const colour of ['#fff', '#000', '#00f', '#ff0', '#808080']) {
-          const least = await contrastOver(sel, colour);
-          check(least >= 4.5, `${sel} over ${colour}, ${scheme}: ${least.toFixed(2)}`);
+          const least = await contrastOver(texts, colour);
+          check(least >= 4.5, `${texts} over ${colour}, ${scheme}: ${least.toFixed(2)}`);
         }
       }
       await clear('no-preference');
@@ -1611,7 +1610,7 @@ const scenarios = {
     const wellPlaced = async (where, p = page) => {
       const [stacked, small] = await p.evaluate(async () => {
         await Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished));
-        const glass = [...document.querySelectorAll('body *')].filter((el) => getComputedStyle(el).backdropFilter !== 'none' && el.offsetWidth && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
+        const glass = [...(document.querySelector('.tool:not(.hidden)') || document.body).querySelectorAll('*')].filter((el) => getComputedStyle(el).backdropFilter !== 'none' && el.offsetWidth && el.checkVisibility({ opacityProperty: true, visibilityProperty: true }));
         const name = (el) => el.id || el.className;
         const over = (a, b) => { const [r, s] = [a, b].map((el) => el.getBoundingClientRect()); return r.left < s.right - 1 && s.left < r.right - 1 && r.top < s.bottom - 1 && s.top < r.bottom - 1; };
         const buttons = glass.filter((el) => !el.matches('.menu, .modal')).flatMap((el) => (el.matches('button, a') ? [el] : [...el.querySelectorAll('button')])).filter((b) => b.offsetWidth);
@@ -1657,9 +1656,60 @@ const scenarios = {
     await page.locator('#rail button').first().focus();
     check(Math.abs(await width() - full) < 1, 'the bar should grow for the keyboard');
     await page.evaluate(() => document.activeElement.blur());
-    await readable('#rail');
+    await readable('#rail span');
     await wellPlaced('editor');
     await page.shot('glass-editor');
+    // The photo tools float too: the photo rests above their controls, and takes the taps between them.
+    const tool = async (act) => {
+      await page.locator(`[data-act="${act}"]`).tap();
+      await page.waitForSelector('.tool-stage > canvas');
+      for (const mode of await page.locator('.tool-foot .glass-bar button').all()) {
+        await mode.tap();
+        await page.waitForTimeout(600); // the pill slides
+        const name = `${act}, ${await mode.innerText()}`;
+        await floats(name, '.tool-foot .glass-bar');
+        await wellPlaced(name);
+        const room = await page.evaluate(() => {
+          const [photo, foot] = ['.tool-stage > canvas', '.tool-foot'].map((s) => document.querySelector(s).getBoundingClientRect());
+          return { under: foot.top - photo.bottom, free: !!document.elementFromPoint(4, foot.top + 20).closest('.tool-stage') };
+        });
+        check(room.under >= 0 && room.free && await mode.getAttribute('aria-pressed') === 'true', `${name}: the controls are in the way: ${JSON.stringify(room)}`);
+      }
+    };
+    await tool('cutout');
+    await page.tap('[data-mode="erase"]');
+    // Fix cut-out shows only what does something now, and the photo stays where it is.
+    const shows = async (where, ...names) => {
+      await page.waitForTimeout(500);
+      const seen = (await page.locator('.tool button:visible').allInnerTexts()).map((x) => x.trim());
+      check(seen.join() === names.join(), `${where} shows ${seen}`);
+      check((await page.locator('.tool-stage > canvas').boundingBox()).y === rest, `${where}: the photo jumped`);
+      await wellPlaced(where);
+    };
+    const rest = (await page.locator('.tool-stage > canvas').boundingBox()).y;
+    const always = ['Brush', 'Erase', 'Restore', 'Reset'];
+    await shows('start', 'Cancel', 'Done', ...always);
+    await readable('.tool-foot :is(.tool-status, .glass-bar span)');
+    await page.shot('glass-tool');
+    await page.tap('#tBrush');
+    await shows('brush', 'Cancel', 'Done', ...always);
+    check(await page.isVisible('#tSize') && await page.getAttribute('#tBrush', 'aria-expanded') === 'true', 'the brush should open');
+    await readable('.tool-foot :is(.tool-slider, #tReset)');
+    await page.tap('#tReset');
+    await shows('menu', 'Cancel', 'Done', ...always, 'Automatic cut-out', 'Whole photo');
+    await readable('.tool .menu-item span');
+    check(await page.evaluate(() => window.__studio.goBack()) && await page.isVisible('#tool'), 'Back should close only the menu');
+    await page.waitForSelector('.tool .menu', { state: 'detached' });
+    await page.tap('#tReset');
+    await page.tap('.menu-item:has-text("Whole photo")');
+    await shows('undo', 'Cancel', '', 'Done', ...always);
+    await page.tap('#tool [data-t="undo"]');
+    await shows('undone', 'Cancel', 'Done', ...always);
+    await page.tap('#tBrush');
+    check(!(await page.innerText('.tool-status')), 'the hint should be gone after the first action');
+    await page.tap('[data-t="cancel"]');
+    await tool('crop');
+    await page.tap('[data-t="cancel"]');
     await clear('reduce');
     check((await bar('#rail')).filter === 'none', 'less transparency should give a solid bar');
     await clear('no-preference');
@@ -1695,7 +1745,12 @@ const scenarios = {
     check(!(await bar('#tabbar')).shown, 'no pill until a photo is selected');
     await page.locator('.tile').last().tap();
     await floats('photo selected', '#tabbar');
-    await readable('#tabbar');
+    const scrollTo = (y) => page.evaluate((to) => { document.querySelector('.grid-scroll').scrollTop = to; }, y);
+    await scrollTo(0); // the bar grows, as its labels are hidden while it is small
+    await page.waitForTimeout(600);
+    check(await page.isHidden('#tabbar.compact'), 'the bar should have its labels at the top of the list');
+    await readable('#tabbar span');
+    await scrollTo(9999);
     await wellPlaced('photo selected');
     await page.shot('glass-batch');
     // The menu of the last photo must not lie on the bar.
@@ -2088,6 +2143,16 @@ const scenarios = {
     await page.waitForTimeout(500);
     const t = await page.locator('.tool-stage').boundingBox();
     const [tx, ty] = [t.x + t.width / 2 - 30, t.y + t.height / 2];
+    // One finger paints. When a second one follows, it was a pinch, so that stroke goes again.
+    const undo = () => page.isEnabled('#tool [data-t="undo"]');
+    await touch('touchStart', [tx, ty]);
+    await touch('touchMove', [tx + 8, ty]);
+    check(!(await undo()), 'a finger that shakes should not paint');
+    await touch('touchMove', [tx + 40, ty]);
+    check(await undo(), 'one finger should paint');
+    await touch('touchStart', [tx + 40, ty], [tx + 100, ty]);
+    check(!(await undo()), 'a pinch should leave no stroke');
+    await touch('touchEnd');
     await touch('touchStart', [tx, ty], [tx + 60, ty]);
     for (let i = 1; i <= 10; i++) await touch('touchMove', [tx, ty + i * 14], [tx + 60, ty + i * 14]);
     await touch('touchEnd'); // now against its limit
@@ -2377,7 +2442,17 @@ const scenarios = {
     await page.waitForSelector('#tool', { state: 'hidden' });
     check(!(await item()).cutoutOk, 'closing must not change the photo');
     await edit();
+    await page.click('#tReset');
+    await page.waitForSelector('.menu:not(.moving)');
+    const photo = await page.locator('.tool-stage > canvas').boundingBox();
+    await page.mouse.click(photo.x + 20, photo.y + 20);
+    await page.waitForSelector('.menu', { state: 'detached' });
+    check(!(await page.locator('.busy:visible').count()) && await page.isDisabled('#tool [data-t="undo"]'), 'a tap beside the menu should only close it');
+    await page.click('#tReset');
+    check(await page.evaluate(() => window.__rePhotoroom.goBack()) && await page.isVisible('#tool'), 'Back should close only the menu');
+    await page.waitForSelector('.menu', { state: 'detached' });
     await tap(0.85, 0.06);
+    check(await page.isVisible('#tMore') && (await page.innerText('.tool-status')).startsWith('Erased.'), 'the size of the area should be on offer after a tap');
     await page.shot('tap-to-fix');
     await page.click('#tool [data-t="done"]');
     await page.waitForFunction(() => Object.values(window.__rePhotoroom.store.project.items)[0].cutoutOk);
@@ -2405,11 +2480,32 @@ const scenarios = {
 
     // The second time it is ready without a tap; a tap on the hole puts the floor back.
     await edit();
-    await page.waitForFunction(() => document.querySelector('.tool-status').textContent.startsWith('Tap what'), null, { timeout: 60000 });
+    await page.waitForFunction(() => document.querySelector('.tool-status').textContent.includes('to zoom'), null, { timeout: 60000 });
     check(!(await page.innerText('.tool-status')).includes('MB'), 'the model should be saved by now');
-    await page.click('#tool [data-mode="smartRestore"]');
+    /** How solid this spot is on screen: 1 is all there, less is erased. */
+    const solid = (fx, fy) => page.evaluate(([x, y]) => { const c = document.querySelector('.tool-stage > canvas'); return c.getContext('2d').getImageData(c.width * x, c.height * y, 1, 1).data[3] / 255; }, [fx, fy]);
+    await page.click('#tool [data-mode="restore"]');
+    check(await solid(0.95, 0.03) < 0.5, 'the floor should still be gone');
     await tap(0.85, 0.06);
+    check(await solid(0.95, 0.03) > 0.9, 'a tap should bring the floor back');
     await page.click('#tool [data-t="undo"]');
+    check(!(await page.isVisible('#tMore')), 'undo should take the choice of area away');
+    // Dragging paints instead, in both ways.
+    const drag = async () => {
+      const b = await page.locator('.tool-stage > canvas').boundingBox();
+      await page.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.8);
+      await page.mouse.down();
+      await page.mouse.move(b.x + b.width * 0.6, b.y + b.height * 0.8, { steps: 8 });
+      await page.mouse.up();
+    };
+    await page.click('#tool [data-mode="erase"]');
+    await page.click('#tBrush');
+    await drag();
+    check(await solid(0.21, 0.8) < 0.5 && await solid(0.5, 0.8) < 0.5 && await solid(0.4, 0.9) > 0.9, 'dragging should erase along the way, from where it began');
+    check(await page.isVisible('#tSize'), 'the brush should stay open while painting');
+    await page.click('#tool [data-mode="restore"]');
+    await drag();
+    check(await solid(0.5, 0.8) > 0.9, 'dragging should paint it back');
     await page.click('#tool [data-t="cancel"]');
     return page;
   },

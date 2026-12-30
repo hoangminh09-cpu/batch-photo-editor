@@ -775,7 +775,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
    for white text it dims what is bright (--tone). Text on glass is always --glass-ink, and then has at least 4.5:1.
    js/glass.js adds the lens where the browser can bend a backdrop.
    Safari before 18 only knows the -webkit- line, and ignores var() in it. */
-.glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div {
+.glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .tool-card, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div {
   border: 0;
   border-radius: 28px;
   background: var(--glass);
@@ -797,9 +797,9 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
   --tone: saturate(1.8) brightness(0.4);
   --edge-rgb: 255 255 255;
 }
-.tool .bar-glass { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
+.tool :is(.glass-bar, .bar-glass, .tool-card, .menu) { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
 @media (prefers-color-scheme: dark) {
-  .glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
+  .glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .tool-card, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
 }
 /* A message over a dialog would be glass on glass. */
 body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surface); }
