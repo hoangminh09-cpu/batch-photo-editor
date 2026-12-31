@@ -23,17 +23,17 @@ const { ed, storePhoto } = E;
 /* --------------------------------------------------------------- tools */
 /** The first six always show on the home screen, the rest slide open below them after All tools. */
 const TOOLS = [
-  ['remove', 'Cut-out', 'Remove the background', 'scissors'],
-  ['scenes', 'AI backgrounds', 'Put a scene behind it', 'sparkles'],
-  ['retouch', 'Retouch', 'Paint away what you do not want', 'edit'],
-  ['enhance', 'Enhance', 'Sharpen and clean up with AI', 'star'],
-  ['resize', 'Resize', `${SIZES.length} social and shop sizes`, 'expand'],
-  ['templates', 'Templates', 'Ready-made product layouts', 'layout'],
-  ['shadows', 'Shadows', 'Soft, hard or floating', 'shadow'],
-  ['expand', 'Expand', 'Continue the picture outwards', 'zoomOut'],
-  ['collage', 'Collage', 'Combine 2 to 9 photos', 'shapes'],
-  ['animate', 'Animate', 'Turn a photo into a video', 'play'],
-  ['ai', 'AI studio', 'Models, flat lays, written edits', 'user'],
+  ['remove', 'Cut-out', 'Erase background', 'scissors'],
+  ['scenes', 'AI backgrounds', 'Put it in a scene', 'sparkles'],
+  ['retouch', 'Retouch', 'Remove objects', 'edit'],
+  ['enhance', 'Enhance', 'Sharpen with AI', 'star'],
+  ['resize', 'Resize', `${SIZES.length} ready sizes`, 'expand'],
+  ['templates', 'Templates', 'Product layouts', 'layout'],
+  ['shadows', 'Shadows', 'Soft, hard, floating', 'shadow'],
+  ['expand', 'Expand', 'Extend the picture', 'zoomOut'],
+  ['collage', 'Collage', 'Combine photos', 'shapes'],
+  ['animate', 'Animate', 'Photo to video', 'play'],
+  ['ai', 'AI studio', 'Models, flat lays', 'user'],
   ['blank', 'Blank canvas', 'Start from any size', 'plus'],
 ];
 const toolButton = ([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><span class="tool-face"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></span></button>`;

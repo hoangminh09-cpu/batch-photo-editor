@@ -1925,8 +1925,10 @@ const scenarios = {
     const full = await page.locator('.more-tools').evaluate((el) => el.offsetHeight);
     check(part > 0 && part < full, `the tools should slide open: ${part} of ${full}`);
     check(await shown() === 12, 'All tools should show every tool');
-    const sides = await page.locator('.home-tool').evaluateAll((els) => [...new Set(els.flatMap((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }))]);
-    check(sides.length === 1, `the tools should be equal squares: ${sides}`);
+    const toolSizes = await page.locator('.home-tool').evaluateAll((els) => [...new Set(els.map((el) => `${Math.round(el.offsetWidth)}x${Math.round(el.offsetHeight)}`))]);
+    check(toolSizes.length === 1, `the tools should be equally large: ${toolSizes}`);
+    const cut = await page.locator('.home-tool :is(b, span span)').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
+    check(!cut.length, `text cut off in the tools: ${cut}`);
     await page.shot('phone-tools-open');
     await page.evaluate(() => { const b = document.querySelector('.tools-toggle'); b.click(); b.click(); });
     await settled(page);
