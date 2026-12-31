@@ -895,6 +895,20 @@ const scenarios = {
     await page.idle();
     check(!(await page.layer()).maskId, 'restore background did not work');
 
+    // Its white frame has a dark edge, or it would not show on a white photo.
+    const darkest = await page.evaluate(async () => {
+      const white = Object.assign(document.createElement('canvas'), { width: 1200, height: 1200 });
+      const x = white.getContext('2d');
+      x.fillStyle = '#fff';
+      x.fillRect(0, 0, 1200, 1200);
+      const { cancelTool, cropTool } = await import('./js/studio/tools.js');
+      cropTool(white);
+      const c = document.querySelector('.tool-stage > canvas');
+      const edge = c.getContext('2d').getImageData(0, c.height / 2, 20, 1).data;
+      cancelTool();
+      return Math.min(...edge.filter((v, i) => i % 4 === 0));
+    });
+    check(darkest < 170, `the crop frame should show on white: ${darkest}`);
     await page.click('[data-act="crop"]');
     await page.click('#tool [data-mode="1.7778"]');
     await page.shot('crop');
@@ -1880,8 +1894,8 @@ const scenarios = {
     const page = await open(pixel);
     await page.shot('phone-home');
     await page.fits('phone home');
-    const top = async (where, light = 'rgb(240, 240, 240)', dark = 'rgb(18, 18, 18)') => {
-      for (const [colorScheme, colour] of [['dark', dark], ['light', light]]) {
+    const top = async (where) => {
+      for (const [colorScheme, colour] of [['dark', 'rgb(18, 18, 18)'], ['light', 'rgb(240, 240, 240)']]) {
         await page.emulateMedia({ colorScheme });
         const got = await page.evaluate(topEdge);
         check(got === colour, `${where}, ${colorScheme}: ${got}`);
@@ -1997,7 +2011,7 @@ const scenarios = {
     await page.locator('[data-act="cutout"]').tap();
     await page.shot('phone-cutout');
     await page.fits('phone tool');
-    await top('tool', 'rgb(11, 11, 11)', 'rgb(11, 11, 11)');
+    await top('tool');
     await page.evaluate(() => window.__studio.goBack());
     await page.waitForSelector('#tool', { state: 'hidden' });
     return page;

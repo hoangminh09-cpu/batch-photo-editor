@@ -42,8 +42,6 @@
   --nav: #262626;
   --nav-hover: #404040;
   --on-nav: #cfcfcf;
-  --highlight: #eaad98;
-  --on-highlight: #1b110d;
   --on-accent: #fff;
   --focus: var(--ink); /* white on dark areas, see below */
   --danger: #be2132;
@@ -57,10 +55,6 @@
   --check-line: var(--ink-2); /* empty tick box on a photo: light inside in both themes, or it looks filled */
   --check-hover: var(--surface-3);
   --control-off: #808080;
-  --tool-bg: #0b0b0b;
-  --tool-foot: #1c1c1c;
-  --tool-control: #303030;
-  --tool-line: #868686;
   --mark-rgb: 255 255 255; /* second tone beside --pick, so a frame shows on any photo */
   --edge-rgb: 0 0 0; /* thin edge around a colour swatch */
   --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E");
@@ -120,8 +114,6 @@
     --nav: #252525;
     --nav-hover: #3a3a3a;
     --on-nav: #bebebe;
-    --highlight: var(--accent);
-    --on-highlight: var(--on-accent);
     --danger: #f48687;
     --danger-subtle: #3b1c1c;
     --danger-text: #fcbfbe;
@@ -177,7 +169,7 @@ button, .btn, summary { transition: scale var(--press); }
 svg { flex: 0 0 auto; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 :is(.modal, .menu, .tool):focus { outline: none; } /* only where the keyboard starts, not a control */
-.tool, .install-hint { --focus: #fff; }
+.install-hint { --focus: #fff; }
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--field-line); border: 2px solid transparent; background-clip: padding-box; }
@@ -788,16 +780,6 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .modal { border-radius: 30px; padding: 0 8px 8px; }
 .menu, .toast, .stage-tools, .busy > div { border-radius: 22px; }
 .bar-glass, .selection-bar { border-radius: 999px; }
-/* Always dark: the photo tools. */
-.tool {
-  --glass: rgb(255 255 255 / 0.1);
-  --glass-ink: #fff;
-  --glass-on: rgb(0 0 0 / 0.3);
-  --glass-edge: inset 1.5px 1.5px 1px -0.5px rgb(255 255 255 / 0.6), inset -1px -1px 1px -0.5px rgb(255 255 255 / 0.26), inset 0 0 12px rgb(255 255 255 / 0.06), 0 0 0 0.5px rgb(0 0 0 / 0.4), 0 10px 36px rgb(0 0 0 / 0.4);
-  --tone: saturate(1.8) brightness(0.4);
-  --edge-rgb: 255 255 255;
-}
-.tool :is(.glass-bar, .bar-glass, .tool-card, .menu) { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
 @media (prefers-color-scheme: dark) {
   .glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .tool-card, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
 }
@@ -806,12 +788,10 @@ body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surfa
 /* Asking for more contrast does the same, as an iPhone does not tell web pages about Reduce Transparency. */
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   :root { --glass: var(--surface); --glass-ink: var(--ink); --glass-on: var(--surface-3); }
-  .tool { --glass: var(--tool-control); --glass-on: #000; }
   * { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root { --glass: var(--surface); --glass-ink: var(--ink); --glass-on: var(--surface-3); }
-  .tool { --glass: var(--tool-control); --glass-on: #000; }
 }
 /* On its side a phone has a solid rail, but js/glass.js may have given it a lens before. */
 .rail:not(.glass-bar, .glass-rail) { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }

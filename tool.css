@@ -1,26 +1,24 @@
 /* Full-screen photo tools, used by Studio and by Batch's "Fix cut-out". */
 /* -------------------------------------------------- full-screen tools */
-.tool { position: fixed; inset: 0; z-index: 80; color-scheme: dark; background: var(--tool-bg); color: #fff; display: flex; flex-direction: column; }
+.tool { position: fixed; inset: 0; z-index: 80; background: var(--bg); color: var(--ink); display: flex; flex-direction: column; }
 /* Sticky and solid for the same reason as .topbar, and like there its controls float below it. */
-.tool-head { position: sticky; top: 0; z-index: 2; flex: none; height: var(--strip); padding: var(--strip) calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left)); background: var(--tool-bg); display: flex; align-items: flex-start; gap: 8px; }
+.tool-head { position: sticky; top: 0; z-index: 2; flex: none; height: var(--strip); padding: var(--strip) calc(12px + var(--safe-right)) 0 calc(12px + var(--safe-left)); background: var(--bg); display: flex; align-items: flex-start; gap: 8px; }
 .tool-head .btn { flex: none; height: 44px; padding: 0 18px; }
 .tool-head h2 { flex: 0 1 auto; display: block; margin: 0 auto; padding: 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 44px; font-size: var(--text-md); font-weight: 600; }
-.tool-head .btn.primary, .tool-head .btn.primary:hover:not(:disabled), .tool-head .btn.primary:active:not(:disabled) { background: var(--highlight); color: var(--on-highlight); border-color: var(--highlight); }
 .tool-stage { flex: 1; min-height: 0; padding: 52px 0 var(--foot-h, 0px); /* the controls, see roomIn() in util.js */ position: relative; overflow: hidden; display: grid; place-content: center; touch-action: none; cursor: crosshair; user-select: none; -webkit-user-select: none; }
 .tool-stage canvas { background: repeating-conic-gradient(#c6c6c6 0 25%, #ececec 0 50%) 0 0 / 18px 18px; }
-.tool .handoff { --veil: var(--tool-foot); --sheen: 0.25; }
-.tool .handoff.part { background: none; --sheen: 0.7; }
+.tool .handoff.part { --sheen: 0.7; }
 .tool-cursor { position: absolute; z-index: 1; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5); pointer-events: none; }
 /* The controls float over the photo, which rests above them and runs on behind them when zoomed. Between them, the photo takes the taps. */
 .tool-foot { position: absolute; z-index: 1; inset: auto 0 0; padding: 0 var(--bar-side) var(--bar-gap); display: flex; flex-direction: column; align-items: center; justify-content: flex-end; justify-content: safe flex-end; gap: 8px; pointer-events: none; }
 .tool-foot > * { width: 100%; max-width: 440px; }
 .tool-foot :is(.tool-card, .bar-glass, .glass-bar) { pointer-events: auto; }
 .tool-foot .glass-bar { position: relative; bottom: auto; margin: 0; flex: none; }
-/* White, as a darker pill would not show on this black. */
-.tool-foot .glass-bar::before { background: #fff; transition: left var(--press); }
+/* The strongest pill: there is often nothing behind this glass that a clear one would show against. */
+.tool-foot .glass-bar::before { background: var(--pick); transition: left var(--press); }
 .tool-foot .glass-bar button { transition: color var(--fast), scale var(--press); }
-.tool-foot .glass-bar button.active { color: #1c1c1c; }
-.tool-foot .glass-bar button.active:focus-visible { outline-color: #1c1c1c; }
+.tool-foot .glass-bar button.active { color: var(--on-pick); }
+.tool-foot .glass-bar button.active:focus-visible { outline-color: var(--on-pick); }
 .tool-foot .glass-bar:not(:has(svg)) { height: 52px; }
 .tool-foot .glass-bar:not(:has(svg)) span { height: auto; font-size: var(--text-md); }
 /* What a mode needs: a hint or sliders. Room for two lines or a slider, so the photo does not jump. */
@@ -35,7 +33,7 @@ p.tool-card { padding-block: 12px; }
 .tool-bar { display: flex; gap: 8px; }
 .tool-bar .glass-bar { flex: 1; width: auto; }
 .tool-bar > .btn { flex-direction: column; gap: 3px; width: var(--bar-h); height: var(--bar-h); padding: 0; font-size: 11px; font-weight: 500; line-height: 14px; }
-.tool-bar > .btn.bar-glass[aria-expanded='true'] { background: #fff; color: #1c1c1c; }
+.tool-bar > .btn.bar-glass[aria-expanded='true'] { background: var(--pick); color: var(--on-pick); box-shadow: none; }
 /* Only for screen readers when it is empty or something else has its place. */
 .tool-status:empty, :is(.tool-card, .tool-row):not(.hidden) ~ .tool-status { position: absolute; opacity: 0; pointer-events: none; }
 .tool-foot:has([aria-haspopup][aria-expanded='true']) > :is(.tool-card, .tool-row) { visibility: hidden; } /* the menu takes its place */
@@ -44,10 +42,8 @@ p.tool-card { padding-block: 12px; }
 /* The dialog has the title for screen readers. */
 .tool:has(.tool-bar) .tool-head :is(h2, [data-t='undo']:disabled) { visibility: hidden; }
 .tool-slider { display: block; flex: 1; min-width: 0; font-weight: 500; text-align: left; }
-.tool input[type='range']::-webkit-slider-runnable-track { background: rgb(255 255 255 / 0.7); }
-.tool input[type='range']::-webkit-slider-thumb { background: #fff; border-color: #fff; }
-.tool input[type='range']::-moz-range-track { background: rgb(255 255 255 / 0.7); }
-.tool input[type='range']::-moz-range-thumb { background: #fff; border-color: #fff; }
+.tool input[type='range']::-webkit-slider-runnable-track { background: rgb(var(--edge-rgb) / 0.6); }
+.tool input[type='range']::-moz-range-track { background: rgb(var(--edge-rgb) / 0.6); }
 
 /* The photo editor on top of Batch */
 .editor-frame { position: fixed; inset: 0; z-index: 105; width: 100%; height: 100%; border: 0; background: var(--bg); visibility: hidden; opacity: 0; transition: opacity 0.18s ease-out, visibility 0s; }

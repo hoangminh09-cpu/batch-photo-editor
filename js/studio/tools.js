@@ -635,11 +635,14 @@ export function cropTool(src, start) {
         ctx.lineTo(x + bw, y + bh * t);
       }
       ctx.stroke();
-      ctx.strokeStyle = '#fff';
-      ctx.lineWidth = 2 * u;
-      ctx.strokeRect(x, y, bw, bh);
-      ctx.fillStyle = '#fff';
-      for (const [cx, cy] of [[x, y], [x + bw, y], [x, y + bh], [x + bw, y + bh]]) ctx.fillRect(cx - 7 * u, cy - 7 * u, 14 * u, 14 * u);
+      // Dark first, so the white frame has an edge on a white photo.
+      for (const [colour, edge] of [['rgba(0,0,0,0.5)', u], ['#fff', 0]]) {
+        ctx.strokeStyle = ctx.fillStyle = colour;
+        ctx.lineWidth = 2 * (u + edge);
+        ctx.strokeRect(x, y, bw, bh);
+        const s = 7 * u + edge;
+        for (const [cx, cy] of [[x, y], [x + bw, y], [x, y + bh], [x + bw, y + bh]]) ctx.fillRect(cx - s, cy - s, 2 * s, 2 * s);
+      }
     };
     api.onLayout = () => api.redraw?.();
     const fitRatio = () => {
