@@ -1925,6 +1925,8 @@ const scenarios = {
     const full = await page.locator('.more-tools').evaluate((el) => el.offsetHeight);
     check(part > 0 && part < full, `the tools should slide open: ${part} of ${full}`);
     check(await shown() === 12, 'All tools should show every tool');
+    const sides = await page.locator('.home-tool').evaluateAll((els) => [...new Set(els.flatMap((el) => { const r = el.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; }))]);
+    check(sides.length === 1, `the tools should be equal squares: ${sides}`);
     await page.shot('phone-tools-open');
     await page.evaluate(() => { const b = document.querySelector('.tools-toggle'); b.click(); b.click(); });
     await settled(page);

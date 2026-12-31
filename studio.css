@@ -150,6 +150,11 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 }
 @media (max-width: 560px) {
   .home .dropzone-actions .btn { flex-basis: 100%; }
+  /* Square tools: the icon at the top, the text at the bottom with room for two lines, so names line up. */
+  .home-tools, .more-tools > div { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-tool { width: 100%; aspect-ratio: 1; align-content: stretch; padding: min(16px, 3.75vw); }
+  .tool-face { grid-template-rows: 1fr auto auto; }
+  .tool-face > span { min-height: 2.8em; }
   .topbar #btnExport { width: 44px; padding: 0; }
   #btnExport span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .in-batch #btnExport, .in-batch #photoCount { display: none; } /* the arrow at the left does the same */
