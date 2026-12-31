@@ -1,6 +1,7 @@
 /* Shared by the photo editor and Batch, in the manner of Apple's Liquid Glass.
    Two layers: content on solid surfaces at the back, and clear glass controls floating over it. Never glass on glass.
-   Neutral greys, so nothing tints a photo. The one clay accent is for the main action. What is selected is black, or white in the dark.
+   Neutral greys, so nothing tints a photo. The one clay accent is for main buttons and small signs: icons on the start screen, ticks, progress.
+   What is selected is black, or white in the dark, and so is the main button of a bar at the bottom.
    Dark, when the device is set to dark: the same greys turned round.
    Red and yellow are only for errors and warnings. Photos sit on their own neutral checker, the same in both. */
 
@@ -390,7 +391,7 @@ a.btn { text-decoration: none; }
 }
 .tile:hover .tile-check, .tile:focus-within .tile-check, .tile.selected .tile-check, .selecting .tile-check { opacity: 1; }
 .tile-check:hover { background: var(--check-hover); }
-.tile.selected .tile-check { background: var(--pick); border-color: rgb(var(--mark-rgb)); color: var(--on-pick); }
+.tile.selected .tile-check { background: var(--accent); border-color: rgb(var(--mark-rgb)); color: var(--on-accent); }
 .tile-error {
   position: absolute;
   inset: 0;
@@ -429,6 +430,7 @@ a.btn { text-decoration: none; }
   transition: background var(--fast), border-color var(--fast), scale var(--press);
 }
 .tile-add:hover { background: var(--surface-2); border-color: var(--pick); }
+.tile-add svg { color: var(--accent); }
 
 /* ------------------------------------------------------------- Dropdown menu */
 /* It grows out of its button, see menu.js. Opacity comes first: with less motion only that is left. */
@@ -488,8 +490,8 @@ a.btn { text-decoration: none; }
 .selection-bar .sel-count { font-weight: 700; font-size: var(--text-sm); margin-right: 10px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .selection-bar .btn { height: 44px; padding: 0 14px; background: transparent; border-color: transparent; color: inherit; font-size: var(--text-sm); }
 .selection-bar .btn:focus-visible { outline-offset: -2px; }
-.selection-bar .btn.main { background: var(--accent); color: var(--on-accent); margin-right: 4px; }
-.selection-bar .btn.main:hover:not(:disabled) { background: var(--accent-hover); }
+.selection-bar .btn.main { background: var(--pick); color: var(--on-pick); margin-right: 4px; }
+.selection-bar .btn.main:hover:not(:disabled) { background: var(--ink-2); }
 .selection-bar .icon { width: 44px; padding: 0; }
 
 /* ------------------------------------------------------------- Inspector */
@@ -616,7 +618,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .group summary::-webkit-details-marker { display: none; }
 .group summary svg { margin-left: auto; color: var(--muted); transition: transform var(--fast); }
 .group[open] summary svg { transform: rotate(180deg); }
-.group summary .on { width: 7px; height: 7px; border-radius: 50%; background: var(--pick); }
+.group summary .on { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .group-body { padding-bottom: 16px; }
 .seg.wrap { flex-wrap: wrap; margin-bottom: 10px; }
 .seg.wrap button { flex: 1 0 auto; padding: 0 9px; }
@@ -713,7 +715,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .modal .grid-2:has(select) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); column-gap: 12px; row-gap: 0; } /* the chosen value stays readable */
 .progress-wrap { margin-top: 14px; }
 .progress-track { height: 6px; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
-.progress-fill { height: 100%; background: var(--pick); scale: 0 1; transform-origin: left; transition: scale 0.15s linear; }
+.progress-fill { height: 100%; background: var(--accent); scale: 0 1; transform-origin: left; transition: scale 0.15s linear; }
 .progress-text { display: flex; justify-content: space-between; font-size: var(--text-sm); color: var(--muted); margin-top: 7px; gap: 10px; font-variant-numeric: tabular-nums; }
 .progress-text .pt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .focus-stage { background: var(--bg); border-radius: var(--radius-sm); min-height: 300px; display: flex; align-items: center; justify-content: center; padding: 14px; overflow: hidden; }
@@ -807,7 +809,7 @@ body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surfa
 @media (hover: none) { :is(.glass-bar, .bar-glass, .insp-tabs, .stage-tools) button:not(.main, .active):hover:not(:disabled, :active) { background: none; } } /* a tap would leave it on */
 
 /* The floating bar on phones: Batch's tab bar, and the photo editor's rail while the phone is upright. On computers the rail stands at the left.
-   panels.js gives the rail its class. One pill marks the current tab, or with the accent the main action.
+   panels.js gives the rail its class. One pill marks the current tab, or in black the main action.
    The page sets --n, the number of buttons, and --at, the one with the pill. */
 .glass-bar {
   display: flex; position: fixed; z-index: 30; bottom: var(--bar-gap); left: 0; right: 0; margin: 0 auto;
@@ -818,7 +820,7 @@ body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surfa
 }
 .glass-bar::before, .glass-rail::before { content: ''; position: absolute; border-radius: 999px; background: var(--glass-on); box-shadow: var(--glass-on-edge); }
 .glass-bar::before { top: 4px; bottom: 4px; left: calc(4px + var(--at, 0) * (100% - 8px) / var(--n, 1)); width: calc((100% - 8px) / var(--n, 1)); }
-.glass-bar:has(button.main:not(:disabled))::before { background: var(--accent); box-shadow: none; }
+.glass-bar:has(button.main:not(:disabled))::before { background: var(--pick); box-shadow: none; }
 .glass-bar:not(:has(button:is(.active, .main):not(:disabled)))::before { opacity: 0; }
 .glass-bar button, .glass-rail button {
   position: relative; flex: 1 1 0; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 999px; background: none;
@@ -827,9 +829,9 @@ body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surfa
 }
 .glass-bar button span { max-width: none; height: 14px; overflow: visible; transition: height var(--press), margin var(--press), opacity 0.15s ease-out; }
 .glass-bar svg { width: 23px; height: 23px; }
-.glass-bar button.main:not(:disabled) { color: var(--on-accent); font-weight: 600; }
+.glass-bar button.main:not(:disabled) { color: var(--on-pick); font-weight: 600; }
 .glass-bar button:focus-visible { outline-offset: -3px; }
-.glass-bar button.main:focus-visible { outline-color: var(--on-accent); }
+.glass-bar button.main:focus-visible { outline-color: var(--on-pick); }
 /* While the page scrolls down. The buttons stay 44 px high. */
 .glass-bar.compact { width: calc(var(--n, 1) * 58px + 8px); height: 52px; }
 .glass-bar.compact button span { height: 0; margin-top: -3px; opacity: 0; }
