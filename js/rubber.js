@@ -95,7 +95,7 @@ function listAround(el, sideways) {
 export function rubberLists() {
   document.documentElement.classList.add('rubber');
   let pulled = null; // { list, sideways, offset, stop }: the list that is past its end
-  let finger = null; // { x, y, list, sideways, over }: over is the pull so far, plus at the start and minus at the end
+  let finger = null; // { x, y, time, speed, list, sideways, over }: over is the pull so far, plus at the start and minus at the end
   let flick = null; // { list, sideways, at, time, speed }: a list that still rolls after the finger left
 
   const show = (offset, done) => {
@@ -132,13 +132,13 @@ export function rubberLists() {
       finger.sideways = dx > dy;
       finger.list = listAround(e.target, finger.sideways);
       claim(e, finger.sideways ? x - finger.x : 0);
-      Object.assign(finger, { x, y });
+      Object.assign(finger, { x, y, time: e.timeStamp });
       return;
     }
     if (!finger.list) return;
     const step = finger.sideways ? x - finger.x : y - finger.y;
     claim(e, finger.sideways ? step : 0);
-    Object.assign(finger, { x, y });
+    Object.assign(finger, { x, y, time: e.timeStamp, speed: step / (e.timeStamp - finger.time || 1) });
     const { at, end } = place(finger.list, finger.sideways);
     const before = finger.over;
     if (before) finger.over = (before + step) * before > 0 ? before + step : 0;
@@ -165,7 +165,11 @@ export function rubberLists() {
     const last = finger;
     finger = null;
     if (pulled) letGo();
-    else if (last?.list && e.type === 'touchend') flick = { list: last.list, sideways: last.sideways, at: null, time: 0, speed: 0 };
+    else if (last?.list && e.type === 'touchend') {
+      // Starts at the finger's speed: a fast list can reach its end before two scroll events tell its own.
+      const speed = e.timeStamp - last.time < 60 ? last.speed : 0; // a finger that rested does not flick
+      flick = { list: last.list, sideways: last.sideways, at: null, time: e.timeStamp, speed };
+    }
   };
 
   document.addEventListener('touchstart', (e) => {
@@ -176,7 +180,7 @@ export function rubberLists() {
       return;
     }
     const { clientX: x, clientY: y } = e.touches[0];
-    finger = { x, y, over: 0 };
+    finger = { x, y, time: e.timeStamp, speed: 0, over: 0 };
     if (pulled?.list.contains(e.target)) {
       pulled.stop?.();
       Object.assign(finger, { list: pulled.list, sideways: pulled.sideways, over: unband(pulled.offset) });
@@ -195,8 +199,8 @@ export function rubberLists() {
     const wait = e.timeStamp - flick.time;
     const known = flick.speed;
     const speed = flick.at === null || !wait ? known : known + ((flick.at - at) / wait - known) * (known ? 0.4 : 1); // steps are whole px, so evened out
-    if (flick.at !== null && wait > 120) flick = null; // it had stopped: this is something else
-    else if (known && (at <= 1 || at >= end - 1)) {
+    if (wait > 120) flick = null; // it had stopped: this is something else
+    else if ((known > 0 && at <= 1) || (known < 0 && at >= end - 1)) {
       pulled = { list: flick.list, sideways: flick.sideways, offset: 0 };
       flick = null;
       if (calm.matches || Math.abs(known) < 0.3) pulled = null;

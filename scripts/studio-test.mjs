@@ -2048,27 +2048,29 @@ const scenarios = {
     await touch('touchEnd');
     await settle('.home-inner');
     check(await page.evaluate(() => !document.querySelector('.home-inner').style.translate), 'nothing should be left on the list');
-    // A flick that rolls into the end.
-    await page.evaluate(() => { const h = document.querySelector('#home'); h.scrollTop = h.scrollHeight - h.clientHeight - 250; });
-    await page.waitForTimeout(200);
-    const rolled = page.evaluate(() => new Promise((done) => {
-      const el = document.querySelector('.home-inner');
-      const all = [];
-      const until = performance.now() + 2500;
-      requestAnimationFrame(function step() {
-        all.push(parseFloat(el.style.translate.split(' ')[1]) || 0);
-        if (performance.now() < until) requestAnimationFrame(step);
-        else done(all);
-      });
-    }));
-    await touch('touchStart', [200, 700]);
-    for (let i = 1; i <= 8; i++) {
-      await page.waitForTimeout(14);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: 700 - i * 30 }] });
+    // A flick that rolls into the end. From 235 px it gets there in the first frame after the finger left.
+    for (const room of [250, 235]) {
+      await page.evaluate((left) => { const h = document.querySelector('#home'); h.scrollTop = h.scrollHeight - h.clientHeight - left; }, room);
+      await page.waitForTimeout(200);
+      const rolled = page.evaluate(() => new Promise((done) => {
+        const el = document.querySelector('.home-inner');
+        const all = [];
+        const until = performance.now() + 2500;
+        requestAnimationFrame(function step() {
+          all.push(parseFloat(el.style.translate.split(' ')[1]) || 0);
+          if (performance.now() < until) requestAnimationFrame(step);
+          else done(all);
+        });
+      }));
+      await touch('touchStart', [200, 700]);
+      for (let i = 1; i <= 8; i++) {
+        await page.waitForTimeout(14);
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: 200, y: 700 - i * 30 }] });
+      }
+      await touch('touchEnd');
+      const roll = await rolled;
+      check(Math.min(...roll) < -3 && Math.min(...roll) > -26 && Math.max(...roll) <= 0 && !roll.at(-1), `a flick into the end, ${room} px away: ${Math.min(...roll)} to ${Math.max(...roll)}`);
     }
-    await touch('touchEnd');
-    const roll = await rolled;
-    check(Math.min(...roll) < -3 && Math.min(...roll) > -26 && Math.max(...roll) <= 0 && !roll.at(-1), `a flick into the end: ${Math.min(...roll)} to ${Math.max(...roll)}`);
 
     // The editor: its panel, a sideways row, and the picture itself.
     await page.begin('remove', 3);
