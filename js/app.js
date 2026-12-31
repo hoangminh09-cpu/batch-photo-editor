@@ -491,7 +491,7 @@ function renderSelectionBar() {
   }
   bar.classList.remove('hidden');
   const html = `<span class="sel-count"><b>${n}</b> selected</span>
-    <button class="btn main" data-sel="apply-all" title="Give every other photo the look of the first selected one">${svgIcon('duplicate', 14)}<span>Apply to all</span></button>
+    <button class="btn" data-sel="apply-all" title="Give every other photo the look of the first selected one">${svgIcon('duplicate', 14)}<span>Apply to all</span></button>
     <button class="btn" data-sel="fix">${svgIcon('brush', 14)}<span>Fix cut-out</span></button>
     <button class="btn" data-sel="more" aria-haspopup="menu">${svgIcon('more', 16)}<span>More</span></button>
     <button class="btn icon" data-sel="clear" title="Clear selection (Esc)" aria-label="Clear selection">${svgIcon('close', 15)}</button>`;
@@ -607,7 +607,7 @@ function updateTabbar() {
   $('btnSelAll').disabled = n === store.itemCount;
   const tabs = selecting
     ? [
-        ['edit', 'sliders', 'Edit', !n, true],
+        ['edit', 'sliders', 'Edit', !n],
         ['fix', 'brush', 'Fix cut-out', !n],
         ['apply-all', 'duplicate', 'Apply to all', !n],
         ['more', 'more', 'More', !n],
@@ -615,16 +615,15 @@ function updateTabbar() {
     : [
         ['add', 'plus', 'Add', false],
         ['select', 'check', 'Select', empty],
-        ['export', 'download', 'Export', empty, true],
+        ['export', 'download', 'Export', empty],
       ];
   const html = tabs
-    .map(([id, icon, label, off, main]) => `<button data-tabbar="${id}" class="${main ? 'main' : ''}" ${off ? 'disabled' : ''}>${svgIcon(icon, 22)}<span>${label}</span></button>`)
+    .map(([id, icon, label, off]) => `<button data-tabbar="${id}" ${off ? 'disabled' : ''}>${svgIcon(icon, 22)}<span>${label}</span></button>`)
     .join('');
   if (tabbar._html === html) return;
   tabbar.innerHTML = tabbar._html = html;
   tabbar.classList.remove('compact'); // so the new names can be read
   tabbar.style.setProperty('--n', tabs.length);
-  tabbar.style.setProperty('--at', tabs.findIndex((t) => t[4]));
 }
 
 function handleTabbar(id, btn) {

@@ -1580,7 +1580,7 @@ const scenarios = {
       const el = document.querySelector(s);
       const r = el.getBoundingClientRect();
       const pill = getComputedStyle(el, '::before');
-      const on = el.querySelector('button:is(.active, .main):not(:disabled)')?.getBoundingClientRect();
+      const on = el.querySelector('button.active:not(:disabled)')?.getBoundingClientRect();
       const labels = [...el.querySelectorAll('span')].map((x) => x.getBoundingClientRect());
       return {
         left: r.left, right: innerWidth - r.right, under: innerHeight - r.bottom, top: r.top, filter: getComputedStyle(el).backdropFilter, shown: pill.opacity === '1',
@@ -1643,7 +1643,7 @@ const scenarios = {
     const floats = async (where, sel) => {
       const b = await bar(sel);
       check(b.left >= 12 && Math.abs(b.left - b.right) < 1 && b.under >= 12 && b.filter !== 'none', `${where}: the bar should float: ${JSON.stringify(b)}`);
-      check(b.shown && b.off < 1 && !b.tight, `${where}: the pill or the labels are off: ${JSON.stringify(b)}`);
+      check((sel === '#tabbar' ? !b.shown : b.shown && b.off < 1) && !b.tight, `${where}: the pill or the labels are off: ${JSON.stringify(b)}`);
       return b;
     };
 
@@ -1738,7 +1738,6 @@ const scenarios = {
 
     await page.goto(`${base}/batch.html`);
     await page.waitForFunction(() => window.__rePhotoroom?.store.project);
-    check(!(await bar('#tabbar')).shown, 'an empty batch has nothing to export, so no pill');
     await page.evaluate(async () => window.__rePhotoroom.store.addFiles(await (await import('/scripts/test-photos.js')).makeDemoFiles(6)));
     await page.waitForFunction(() => document.querySelectorAll('.tile').length === 6);
     const { top } = await floats('batch', '#tabbar');
@@ -1760,7 +1759,6 @@ const scenarios = {
     await page.keyboard.press('Escape');
 
     await page.tap('[data-tabbar="select"]');
-    check(!(await bar('#tabbar')).shown, 'no pill until a photo is selected');
     await page.locator('.tile').last().tap();
     await floats('photo selected', '#tabbar');
     const scrollTo = (y) => page.evaluate((to) => { document.querySelector('.grid-scroll').scrollTop = to; }, y);
