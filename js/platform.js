@@ -74,14 +74,6 @@ export function setupPlatform() {
   if (!isIOS) rubberLists();
   // Phones bend only the bar at the bottom, menus and dialogs, to stay smooth.
   for (const el of document.querySelectorAll(isTouch ? '.glass-bar, .rail' : '.rail, .bar-glass, .stage-tools')) bend(el);
-  // Light and dark swap at once, instead of some parts fading behind the rest.
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-    const style = document.createElement('style');
-    style.textContent = '*, *::before, *::after { transition: none !important; }';
-    document.head.append(style);
-    void document.body.offsetHeight;
-    requestAnimationFrame(() => requestAnimationFrame(() => style.remove()));
-  });
   document.documentElement.classList.toggle('is-native', isNative);
   document.documentElement.classList.toggle('is-ios', isIOS);
   document.documentElement.classList.toggle('is-touch', isTouch);

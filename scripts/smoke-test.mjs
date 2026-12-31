@@ -1237,10 +1237,10 @@ const scenarios = {
     await page.shot('11-iphone');
     await page.noOverflow('iphone home');
     const top = async (where) => {
-      for (const [colorScheme, colour] of [['dark', 'rgb(18, 18, 18)'], ['light', 'rgb(240, 240, 240)']]) {
+      for (const colorScheme of ['dark', 'light']) { // the app stays light on a dark device
         await page.emulateMedia({ colorScheme });
         const got = await page.evaluate(topEdge);
-        check(got === colour, `${where}, ${colorScheme}: ${got}`);
+        check(got === 'rgb(240, 240, 240)', `${where}, ${colorScheme}: ${got}`);
       }
     };
     await top('home');

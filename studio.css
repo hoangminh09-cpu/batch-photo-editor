@@ -80,7 +80,6 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 .tool-btn { min-width: 0; text-align: center; line-height: 1.2; }
 .tool-btn.hot, .tool-btn.hot:hover:not(:disabled) { background: var(--pick); color: var(--on-pick); }
 .tool-grid.four { grid-template-columns: repeat(4, 1fr); }
-@media (prefers-color-scheme: dark) { [data-shapeicon] { filter: grayscale(1) invert(1); } } /* drawn in dark grey */
 .tool-grid.six { margin-bottom: 6px; }
 .stickers { display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
 .stickers button { border: 0; background: none; font-size: 24px; padding: 6px 0; border-radius: var(--radius-sm); }

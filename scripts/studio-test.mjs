@@ -1616,7 +1616,7 @@ const scenarios = {
   /** Glass: the bar of phones hides nothing and its pill follows, text on it stays readable over anything, it never lies on other glass, and it is easy to hit. */
   async glassBar() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
-    const page = await open({ ...pixel, viewport: { width: 360, height: 700 }, colorScheme: 'light' });
+    const page = await open({ ...pixel, viewport: { width: 360, height: 700 } });
     const cdp = await page.context().newCDPSession(page);
     const clear = (value) => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value }] });
     await clear('no-preference'); // the computer's own setting may turn the glass off
@@ -1656,17 +1656,13 @@ const scenarios = {
         }));
       }, [shot, marks]);
     };
-    /** Text must reach 4.5:1 over the hardest backgrounds, in light and dark. */
+    /** Text must reach 4.5:1 over the hardest backgrounds. */
     const readable = async (texts) => {
-      for (const scheme of ['light', 'dark']) {
-        await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-transparency', value: 'no-preference' }, { name: 'prefers-color-scheme', value: scheme }] });
-        await page.waitForTimeout(400);
-        for (const colour of ['#fff', '#000', '#00f', '#ff0', '#808080']) {
-          const least = await contrastOver(texts, colour);
-          check(least >= 4.5, `${texts} over ${colour}, ${scheme}: ${least.toFixed(2)}`);
-        }
+      await page.waitForTimeout(400);
+      for (const colour of ['#fff', '#000', '#00f', '#ff0', '#808080']) {
+        const least = await contrastOver(texts, colour);
+        check(least >= 4.5, `${texts} over ${colour}: ${least.toFixed(2)}`);
       }
-      await clear('no-preference');
     };
     /** No glass on other glass, and every control on it at least 44 px. */
     const wellPlaced = async (where, p = page) => {
@@ -1941,10 +1937,10 @@ const scenarios = {
     await page.shot('phone-home');
     await page.fits('phone home');
     const top = async (where) => {
-      for (const [colorScheme, colour] of [['dark', 'rgb(18, 18, 18)'], ['light', 'rgb(240, 240, 240)']]) {
+      for (const colorScheme of ['dark', 'light']) { // the app stays light on a dark device
         await page.emulateMedia({ colorScheme });
         const got = await page.evaluate(topEdge);
-        check(got === colour, `${where}, ${colorScheme}: ${got}`);
+        check(got === 'rgb(240, 240, 240)', `${where}, ${colorScheme}: ${got}`);
       }
     };
     await top('home');

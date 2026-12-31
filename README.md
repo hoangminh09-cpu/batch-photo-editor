@@ -237,7 +237,7 @@ re-photoroom/
 ├── index.html, studio.css   Home screen and photo editor (loads ./js/studio/main.js)
 ├── batch.html          Batch (loads ./js/app.js)
 ├── studio.html         Sends old links to index.html
-├── styles.css          Light and dark theme, the glass controls, and Batch layout, incl. phones
+├── styles.css          Colours, the glass controls, and Batch layout, incl. phones
 ├── tool.css            Full-screen photo tools, used by both pages
 ├── manifest.webmanifest, sw.js, icons/   Installable, offline web app
 ├── native/bridge.js    Native features for the mobile apps

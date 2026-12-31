@@ -1,12 +1,12 @@
 /* Shared by the photo editor and Batch, in the manner of Apple's Liquid Glass.
    Two layers: content on solid surfaces at the back, and clear glass controls floating over it. Never glass on glass.
    Neutral greys, so nothing tints a photo. The one clay accent is for main buttons and small signs: icons on the start screen, ticks, progress.
-   What is selected is black, or white in the dark. The tab bar of Batch marks nothing, as its buttons are all actions.
-   Dark, when the device is set to dark: the same greys turned round.
-   Red and yellow are only for errors and warnings. Photos sit on their own neutral checker, the same in both. */
+   What is selected is black. The tab bar of Batch marks nothing, as its buttons are all actions.
+   Always light, also when the device is set to dark.
+   Red and yellow are only for errors and warnings. Photos sit on their own neutral checker. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: only light; /* "only" keeps browsers from darkening the page themselves */
   /* Capacitor sets --safe-area-inset-* on Android versions where env() is wrong. */
   --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
@@ -53,7 +53,7 @@
   --warn-bg: #fef3d2;
   --warn-text: #5a440d;
   --raised: var(--surface); /* the chosen part of a segmented button */
-  --check-line: var(--ink-2); /* empty tick box on a photo: light inside in both themes, or it looks filled */
+  --check-line: var(--ink-2); /* empty tick box on a photo: light inside, or it looks filled */
   --check-hover: var(--surface-3);
   --control-off: #808080;
   --mark-rgb: 255 255 255; /* second tone beside --pick, so a frame shows on any photo */
@@ -94,51 +94,6 @@
   /* A damped spring that goes 3% too far. */
   :root { --spring: linear(0, 0.036, 0.124, 0.24, 0.366, 0.491, 0.607, 0.709, 0.795, 0.865, 0.92, 0.961, 0.99, 1.01, 1.023, 1.029, 1.031, 1.031, 1.028, 1.025, 1.021, 1.017, 1.013, 1.006, 1); }
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #121212;
-    --glow: radial-gradient(70% 46% at 88% 34%, #4a2a1c, transparent), radial-gradient(60% 42% at 4% 62%, #3b3014, transparent), radial-gradient(70% 40% at 78% 100%, #14343a, transparent);
-    --surface: #1c1c1c;
-    --surface-2: #252525;
-    --surface-3: #303030;
-    --veil: #252525;
-    --sheen: 0.24;
-    --line: #303030;
-    --line-strong: #4d4d4d;
-    --field-line: #808080;
-    --ink: #ededed;
-    --ink-2: #d1d1d1;
-    --muted: #ababab;
-    --accent: #eaad98;
-    --accent-hover: #f4cabb;
-    --on-accent: #1b110d;
-    --nav: #252525;
-    --nav-hover: #3a3a3a;
-    --on-nav: #bebebe;
-    --danger: #f48687;
-    --danger-subtle: #3b1c1c;
-    --danger-text: #fcbfbe;
-    --warn-bg: #332a13;
-    --warn-text: #edd692;
-    --raised: #4d4d4d;
-    --check-line: #303030;
-    --check-hover: #d1d1d1;
-    --control-off: #717171;
-    --mark-rgb: 18 18 18;
-    --edge-rgb: 255 255 255;
-    --glass: rgb(255 255 255 / 0.1);
-    --glass-ink: #fff;
-    --glass-on: rgb(0 0 0 / 0.3);
-    --glass-on-edge: inset 0 0 0 0.5px rgb(255 255 255 / 0.24);
-    --glass-edge: inset 1.5px 1.5px 1px -0.5px rgb(255 255 255 / 0.6), inset -1px -1px 1px -0.5px rgb(255 255 255 / 0.26), inset 0 0 12px rgb(255 255 255 / 0.06), 0 0 0 0.5px rgb(0 0 0 / 0.4), 0 10px 36px rgb(0 0 0 / 0.4);
-    --tone: saturate(1.8) brightness(0.4);
-    --shadow-sm: 0 1px 3px rgb(0 0 0 / 0.4);
-    --shadow-md: 0 0 0 0.5px #4d4d4d, 0 10px 40px rgb(0 0 0 / 0.4);
-    --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231b110d' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E");
-    --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ededed' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  }
-}
-
 /* The home indicator of an iPhone is only a thin line, so the bar may reach into its area. */
 .is-ios { --bar-gap: max(12px, calc(var(--safe-bottom) - 13px)); }
 
@@ -750,7 +705,6 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .switch-row input { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 46px; height: 28px; margin: 0; border-radius: 14px; background: var(--control-off); cursor: pointer; transition: background var(--fast); }
 .switch-row input::before { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: var(--shadow-sm); transition: transform var(--press); }
 .switch-row input:checked { background: var(--pick); }
-@media (prefers-color-scheme: dark) { .switch-row input:checked::before { background: var(--on-pick); } }
 .switch-row input:checked::before { transform: translateX(18px); }
 
 /* Size list */
@@ -768,8 +722,7 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 
 /* ------------------------------------------------------------- Glass */
 /* Every control that floats over the content: clear, lightly tinted, bright at the edge that faces the light.
-   So little tint cannot keep text readable over any photo. The filter does: for dark text it lifts what is dark behind the glass,
-   for white text it dims what is bright (--tone). Text on glass is always --glass-ink, and then has at least 4.5:1.
+   So little tint cannot keep text readable over any photo. The filter does: it lifts what is dark behind the glass (--tone). Text on glass is always --glass-ink, and then has at least 4.5:1.
    js/glass.js adds the lens where the browser can bend a backdrop.
    Safari before 18 only knows the -webkit- line, and ignores var() in it. */
 .glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .tool-card, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div {
@@ -785,9 +738,6 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .modal { border-radius: 30px; padding: 0 8px 8px; }
 .menu, .toast, .stage-tools, .busy > div { border-radius: 22px; }
 .bar-glass, .selection-bar { border-radius: 999px; }
-@media (prefers-color-scheme: dark) {
-  .glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools, .tool-card, .toast, .menu, .modal, .drop-card, .matte-progress, .busy > div { -webkit-backdrop-filter: blur(12px) saturate(1.8) brightness(0.4); }
-}
 /* A message over a dialog would be glass on glass. */
 body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surface); }
 /* Asking for more contrast does the same, as an iPhone does not tell web pages about Reduce Transparency. */
