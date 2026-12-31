@@ -1987,6 +1987,38 @@ const scenarios = {
   },
 
   /** Rubber banding: a list gives a little past its end and springs back, on both ends. */
+  /** The row of photos on the home screen loses its backgrounds once, when it comes into view. */
+  async tiles() {
+    const page = await open({ viewport: { width: 1366, height: 420 } }); // too low for the row, so it has to wait
+    const states = () => page.evaluate(() => document.querySelector('.tiles').getAnimations({ subtree: true }).map((a) => a.playState).join());
+    const messy = () => page.evaluate(() => [...document.querySelectorAll('.tiles i')].filter((i) => getComputedStyle(i).clipPath !== 'inset(0px 0px 0px 100%)').length);
+    await page.waitForTimeout(400);
+    check(await states() === 'paused,paused,paused,paused' && await messy() === 4, `out of view the row should wait: ${await states()}`);
+    await page.shot('tiles-messy');
+    await page.setViewportSize({ width: 1366, height: 820 });
+    await page.waitForFunction(() => document.querySelector('.tiles.clean'));
+    await page.waitForTimeout(1300);
+    await page.shot('tiles-half');
+    await page.waitForFunction(() => !document.querySelector('.tiles').getAnimations({ subtree: true }).length);
+    check(await messy() === 0, 'every photo should end up clean');
+    await page.shot('tiles-clean');
+    check(await page.evaluate(() => Promise.all(['before', 'products'].map(async (n) => (await fetch(`icons/tiles-${n}.webp`)).ok))).then((ok) => ok.every(Boolean)), 'both pictures should be there');
+
+    await page.begin('shadows', 0);
+    await page.click('#btnHome');
+    await page.waitForSelector('[data-dmenu]');
+    check((await states()).startsWith('running'), 'it should play when Home opens again');
+    await page.click('[data-dmenu]');
+    await page.click('.menu-item:has-text("Duplicate")');
+    await page.waitForFunction(() => document.querySelectorAll('[data-dmenu]').length === 2);
+    check(await states() === '' && await messy() === 0, 'a change in the list should not play it again');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    check(await states() === '' && await messy() === 0, 'with less motion only the clean photos should show');
+    return page;
+  },
   async rubber() {
     const { defaultBrowserType, ...pixel } = devices['Pixel 7'];
     const page = await open(pixel);

@@ -151,7 +151,7 @@ It opens full screen and works offline after the first launch. On iPhone the ins
 
 **Before publishing to a store:** choose your own name, icon and `appId` (in `capacitor.config.json` and both native projects; the ID cannot change after release), set up signing, and add the [privacy manifest](https://capacitorjs.com/docs/ios/privacy-manifest) Apple requires for the Filesystem plugin.
 
-Other commands: `npm test` (after `npm run build` and `npm run site`; drives Batch in installed Chrome), `npm run test:studio` (the same for the home screen and photo editor) and `npm run icons` (redraws all icons and splash screens).
+Other commands: `npm test` (after `npm run build` and `npm run site`; drives Batch in installed Chrome), `npm run test:studio` (the same for the home screen and photo editor) and `npm run icons` (redraws all icons, splash screens and the pictures on the home screen).
 
 ---
 

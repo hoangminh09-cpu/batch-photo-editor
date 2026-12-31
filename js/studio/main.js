@@ -227,7 +227,7 @@ async function savedWork() {
   ].sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
 }
 
-async function renderHome() {
+async function renderHome(opened = true) {
   const work = await savedWork();
   $('home').innerHTML = `<div class="home-inner">
     <section class="dropzone"><div class="dropzone-inner"><div><h1>${isTouch ? 'Start with a photo' : 'Drop a photo to start'}</h1><p class="lead">Cut it out, retouch it, give it a new background. No account needed, and nothing is uploaded unless you connect an AI service.</p></div>
@@ -235,16 +235,26 @@ async function renderHome() {
         ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}
         <a class="btn" id="openBatch" href="./batch.html?new" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
     ${isFirstVisit(work) ? firstSteps() : ''}
+    <div class="tiles" aria-hidden="true">${'<div><i></i></div>'.repeat(4)}</div>
     <h2 class="home-title">Your work</h2>
     ${work.length
       ? `<div class="projects-grid">${work.map(card).join('')}</div>`
       : '<p class="hint">Your designs and batches are saved here, so you can carry on later. They stay on this device only, and clearing this site’s data deletes them.</p>'}
     <p class="projects-foot"><button class="btn ghost sm" data-home="service">AI service settings</button></p></div>`;
+  // The tiles are cleaned once, when Home opens and they are in view.
+  const tiles = $('home').querySelector('.tiles');
+  if (!opened) return;
+  tiles.classList.add('messy');
+  new IntersectionObserver(([row], seen) => {
+    if (!row.isIntersecting) return;
+    seen.disconnect();
+    tiles.classList.add('clean');
+  }, { threshold: 0.6 }).observe(tiles);
 }
 
 /** After a menu of saved work: the list is new, so the keyboard goes back to the same button. */
 async function renderHomeAt(button) {
-  await renderHome();
+  await renderHome(false);
   $('home').querySelector(button)?.focus({ preventScroll: true });
 }
 

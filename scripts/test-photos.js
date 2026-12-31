@@ -1,6 +1,6 @@
 /** Draws product photos on plain backgrounds, as input for the browser tests. Not part of the app. */
 
-const DEMO_PRODUCTS = [
+export const DEMO_PRODUCTS = [
   { brand: 'AURA', name: 'Aura Serum', kind: 'bottle', color: '#e8b04a', cap: '#1f2937', ink: '#1f2937' },
   { brand: 'NIMBUS', name: 'Nimbus Mug', kind: 'mug', color: '#3b82f6', cap: '#1e3a8a', ink: '#ffffff' },
   { brand: 'KITE', name: 'Kite Box', kind: 'box', color: '#ef4444', cap: '#7f1d1d', ink: '#ffffff' },
@@ -15,7 +15,7 @@ const DEMO_PRODUCTS = [
   { brand: 'COCO', name: 'Coco Mug', kind: 'mug', color: '#d97706', cap: '#78350f', ink: '#ffffff' },
 ];
 
-function roundRect(ctx, x, y, w, h, r) {
+export function roundRect(ctx, x, y, w, h, r) {
   const rr = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
@@ -48,7 +48,7 @@ function drawLabel(ctx, x, y, w, h, brand, p, radius = 10) {
   ctx.restore();
 }
 
-function drawProduct(ctx, p, cx, cy, W, H) {
+export function drawProduct(ctx, p, cx, cy, W, H, shadow = true) {
   const grad = ctx.createLinearGradient(cx - 200, 0, cx + 200, 0);
   grad.addColorStop(0, shade(p.color, -24));
   grad.addColorStop(0.38, shade(p.color, 22));
@@ -57,6 +57,7 @@ function drawProduct(ctx, p, cx, cy, W, H) {
 
   // contact shadow
   ctx.save();
+  if (!shadow) ctx.globalAlpha = 0;
   const sh = ctx.createRadialGradient(cx, cy + H * 0.3, 10, cx, cy + H * 0.3, W * 0.28);
   sh.addColorStop(0, 'rgba(0,0,0,0.22)');
   sh.addColorStop(1, 'rgba(0,0,0,0)');
