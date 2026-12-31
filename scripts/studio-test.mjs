@@ -1590,7 +1590,11 @@ const scenarios = {
     }, sel);
     /** The lowest contrast of the labels, with this colour behind the bar. */
     const contrastOver = async (texts, colour) => {
-      const marks = await page.locator(texts).evaluateAll((l) => l.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 1, ink: getComputedStyle(el).color }; }));
+      const marks = await page.locator(texts).evaluateAll(async (l) => {
+        // The text fades back in after the last measurement. Read too early, its colour is transparent black.
+        await Promise.allSettled(document.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished));
+        return l.map((el) => { const range = document.createRange(); range.selectNodeContents(el); const r = range.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + 1, ink: getComputedStyle(el).color }; });
+      });
       const plate = await page.addStyleTag({ content: `body::after, .tool-stage::after { content: ""; position: fixed; inset: 0; z-index: 29; background: ${colour}; } .tool-stage::after { z-index: 0; } .glass-bar *, .tool-foot * { color: transparent !important; transition: none !important; }` });
       await page.waitForTimeout(60);
       const shot = (await page.screenshot({ scale: 'css' })).toString('base64');
