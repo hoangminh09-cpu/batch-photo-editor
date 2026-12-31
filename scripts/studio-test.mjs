@@ -177,16 +177,15 @@ function pressing(page) {
       };
       for (const sheet of document.styleSheets) add(sheet.cssRules);
       const shown = [...document.querySelectorAll('button:not(:disabled), .btn:not(:disabled), summary')].filter((b) => b.checkVisibility({ visibilityProperty: true }) && !b.matches('.card-open'));
-      const faces = shown.map((b) => (b.matches('.home-tool') ? b.querySelector('.tool-face') : b.matches('.tools-toggle') ? b.firstElementChild : b));
       const hold = async (on) => {
         shown.forEach((b) => b.classList.toggle('held', on));
-        faces.forEach((el) => getComputedStyle(el).scale); // reading a style starts its transition
-        await Promise.allSettled(faces.flatMap((el) => el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
+        shown.forEach((el) => getComputedStyle(el).scale); // reading a style starts its transition
+        await Promise.allSettled(shown.flatMap((el) => el.getAnimations().filter((a) => a instanceof CSSTransition).map((a) => a.finished)));
       };
       await hold(true);
       const name = (b) => b.className.replace(/\b(active|hot|held)\b/g, '').trim() || b.id || `${b.parentElement.className} ${b.localName}`;
       const bad = shown.filter((b, i) => {
-        const st = getComputedStyle(faces[i]);
+        const st = getComputedStyle(shown[i]);
         const onGlass = b.matches(':is(.glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools) *, .bar-glass');
         return Math.abs((+st.scale || 1) - (size < 1 && onGlass ? 1.05 : size)) > 0.001 || (size < 1 && !/scale/.test(st.transitionProperty));
       });
@@ -198,6 +197,50 @@ function pressing(page) {
     check(names.length && !wrong.length, `${where}: ${wrong.length} of ${names.length} buttons do not press: ${[...new Set(wrong)]}`);
   };
   return { all, seen };
+}
+
+/** The list of tools that grows out of the app's name on the home screen. */
+async function toolsPanel(page, where) {
+  const button = page.locator('#btnTools');
+  const menu = page.locator('.menu');
+  const still = () => page.waitForFunction(() => document.querySelector('.menu:not(.moving)'));
+  const gone = () => page.waitForFunction(() => !document.querySelector('.menu'));
+  await button.click();
+  await still();
+  await page.shot(`tools-panel-${where.replaceAll(' ', '-')}`);
+  const [from, box] = [await button.boundingBox(), await menu.boundingBox()];
+  const screen = page.viewportSize();
+  check(box.x >= 0 && box.y >= 0 && box.x + box.width <= screen.width && box.y + box.height <= screen.height, `${where}: the tools panel leaves the screen: ${JSON.stringify(box)}`);
+  check(box.width >= 130 && box.width <= 152, `${where}: the tools panel should be about a third of a phone wide: ${box.width}`);
+  check(Math.abs(box.x - from.x) < 2, `${where}: the tools panel should sit at its button: ${box.x}, ${from.x}`);
+  const items = page.locator('.menu-item');
+  check(await items.count() === 13, `${where}: expected Batch edit and 12 tools`);
+  const cut = await items.locator('span').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth || el.getBoundingClientRect().right > el.closest('.menu').getBoundingClientRect().right - 4).map((el) => el.textContent));
+  check(!cut.length, `${where}: names cut off: ${cut}`);
+  await items.last().scrollIntoViewIfNeeded();
+  check(await items.last().evaluate((el) => el.getBoundingClientRect().bottom <= el.closest('.menu').getBoundingClientRect().bottom), `${where}: the last tool cannot be reached`);
+  check(await button.getAttribute('aria-expanded') === 'true', `${where}: the button should say that it is open`);
+  await page.mouse.click(screen.width - 20, screen.height - 20);
+  await gone();
+  // The button closes it too, and so does Back.
+  await button.click();
+  await still();
+  await button.click();
+  await gone();
+  await button.click();
+  check(await page.evaluate(() => window.__studio.goBack()), `${where}: Back should close the tools panel`);
+  await gone();
+  // With the keyboard it starts at the first tool, and Escape returns to the button.
+  await button.press('Enter');
+  await still();
+  check(await page.evaluate(() => document.activeElement.textContent) === 'Batch edit', `${where}: the keyboard should go to the first item`);
+  await page.keyboard.press('Escape');
+  await gone();
+  check(await page.evaluate(() => document.activeElement.id) === 'btnTools', `${where}: the keyboard should return to the button`);
+  await button.click();
+  await still();
+  await Promise.all([page.waitForEvent('filechooser'), items.filter({ hasText: 'Cut-out' }).click()]);
+  await gone();
 }
 
 /** For the scenarios with the photo editor on top of Batch. */
@@ -1506,9 +1549,10 @@ const scenarios = {
     const page = await open();
     const { all, seen } = pressing(page);
     await all('home');
-    await page.click('.tools-toggle');
-    await page.waitForTimeout(350);
-    await all('all tools');
+    await page.click('#btnTools');
+    await page.waitForFunction(() => document.querySelector('.menu:not(.moving)'));
+    await all('tools panel');
+    await page.keyboard.press('Escape');
     await page.begin('blank', 0);
     await page.begin('shadows', 0);
     for (const t of ['background', 'insert', 'more', 'templates', 'resize', 'layers', 'brand', 'ai', 'animate', 'edit']) {
@@ -1538,7 +1582,7 @@ const scenarios = {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await all('less motion', 1);
     await page.emulateMedia({ reducedMotion: null });
-    for (const n of ['tool-btn', 'swatch-btn', 'more-row', 'home-tool', 'icon-btn']) check([...seen].some((x) => x.includes(n)), `never pressed: ${n}`);
+    for (const n of ['tool-btn', 'swatch-btn', 'more-row', 'brand', 'menu-item', 'icon-btn']) check([...seen].some((x) => x.includes(n)), `never pressed: ${n}`);
     return page;
   },
 
@@ -1906,89 +1950,12 @@ const scenarios = {
     await top('home');
     await page.evaluate(() => document.querySelector('#home').scrollTo(0, 200));
     await top('home, scrolled');
-    const toggle = page.locator('.tools-toggle');
-    const shown = () => page.locator('.home-tool:visible').count();
-    check(await shown() === 6, 'six tools should show at first');
-    /** Presses the toggle and holds the slide at `ms`. Returns the height of the other tools then. */
-    const slideAt = (p, ms) => p.evaluate((t) => {
-      const more = document.querySelector('.more-tools');
-      document.querySelector('.tools-toggle').click();
-      for (const a of more.getAnimations({ subtree: true })) { a.pause(); a.currentTime = t; }
-      return more.offsetHeight;
-    }, ms);
-    const settled = async (p) => {
-      await p.evaluate(() => { for (const a of document.querySelector('.home-tools').getAnimations({ subtree: true })) a.play(); });
-      await p.waitForFunction(() => !document.querySelector('.home-tools.moving'));
-    };
-    await toggle.evaluate((b) => { document.querySelector('#home').scrollTop += b.getBoundingClientRect().top - 420; });
-    const part = await slideAt(page, 60);
-    await page.shot('phone-tools-opening');
-    await settled(page);
-    const full = await page.locator('.more-tools').evaluate((el) => el.offsetHeight);
-    check(part > 0 && part < full, `the tools should slide open: ${part} of ${full}`);
-    check(await shown() === 12, 'All tools should show every tool');
-    const toolSizes = await page.locator('.home-tool').evaluateAll((els) => [...new Set(els.map((el) => `${Math.round(el.offsetWidth)}x${Math.round(el.offsetHeight)}`))]);
-    check(toolSizes.length === 1, `the tools should be equally large: ${toolSizes}`);
-    const cut = await page.locator('.home-tool :is(b, span span)').evaluateAll((els) => els.filter((el) => el.scrollWidth > el.clientWidth).map((el) => el.textContent));
-    check(!cut.length, `text cut off in the tools: ${cut}`);
-    await page.shot('phone-tools-open');
-    await page.evaluate(() => { const b = document.querySelector('.tools-toggle'); b.click(); b.click(); });
-    await settled(page);
-    check(await shown() === 12 && await toggle.innerText() === 'Fewer tools', 'a double press should end where it began');
-    const [last, below] = await Promise.all([page.locator('.home-tool').last().boundingBox(), toggle.boundingBox()]);
-    check(below.y >= last.y + last.height - 1, 'the toggle should not split the tools');
-    // Just below the top bar, where closing would pull the toggle under it.
-    await toggle.evaluate((b) => { document.querySelector('.home-inner').style.paddingBottom = '900px'; document.querySelector('#home').scrollTop += b.getBoundingClientRect().top - 120; });
-    await toggle.tap();
-    await settled(page);
-    check(await shown() === 6 && await toggle.evaluate((b) => { const r = b.getBoundingClientRect(); return r.top > 60 && r.bottom < innerHeight; }), 'closing should keep the toggle on screen');
-    await page.locator('.home-inner').evaluate((el) => { el.style.paddingBottom = ''; });
-    await toggle.evaluate((b) => { document.querySelector('#home').scrollTop += b.getBoundingClientRect().bottom - innerHeight; });
-    await toggle.press('Enter');
-    check(await page.evaluate(() => document.activeElement.dataset.tool) === 'shadows', 'the keyboard should go to the first new tool');
-    await settled(page);
-    await page.waitForFunction(() => document.activeElement.getBoundingClientRect().bottom <= innerHeight, null, { timeout: 3000 });
-    await toggle.press('Enter');
-    await settled(page);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    const [calmPart, calmFull] = [await slideAt(page, 60), full];
-    check(calmPart === calmFull, `no slide with less motion: ${calmPart} of ${calmFull}`);
-    await settled(page);
-    await toggle.tap();
-    await settled(page);
-    check(await shown() === 6, 'closing should work with less motion');
-    await page.emulateMedia({ reducedMotion: null });
-    /** Taps Cut-out, checks that the picker opens, and steps through the pop: its smallest, largest and last size, or null without one. */
-    const pop = async (p) => {
-      await p.evaluate(() => {
-        const face = document.querySelector('[data-tool="remove"] .tool-face');
-        window.pop = null;
-        face.animate = (...args) => {
-          window.pop = Element.prototype.animate.apply(face, args);
-          window.pop.pause();
-        };
-      });
-      await Promise.all([p.waitForEvent('filechooser'), p.locator('[data-tool="remove"]').click()]);
-      return p.evaluate(() => {
-        if (!window.pop) return null;
-        const face = window.pop.effect.target;
-        const sizes = [];
-        for (let t = 0; t < window.pop.effect.getTiming().duration; t += 5) {
-          window.pop.currentTime = t;
-          sizes.push(+getComputedStyle(face).scale || 1);
-        }
-        window.pop.finish();
-        return [Math.min(...sizes), Math.max(...sizes), +getComputedStyle(face).scale || 1];
-      });
-    };
-    const sizes = await pop(page);
-    check(sizes && sizes[0] < 0.93 && sizes[1] > 1.01 && sizes[2] > 0.99, `a tapped tool should pop: ${sizes}`);
-    await page.emulateMedia({ reducedMotion: 'reduce' });
-    check(!(await pop(page)), 'no pop with less motion');
-    await page.emulateMedia({ reducedMotion: null });
-    const computer = await open();
-    check(!(await pop(computer)), 'no pop on a computer');
-    await computer.context().close();
+    await toolsPanel(page, 'phone');
+    for (const [name, viewport] of [['small phone', { width: 320, height: 568 }], ['phone on its side', { width: 844, height: 390 }]]) {
+      const other = await open({ ...pixel, viewport });
+      await toolsPanel(other, name);
+      await other.context().close();
+    }
     await page.begin('shadows', 0);
     await page.shot('phone-editor');
     await page.fits('phone editor');
@@ -2051,6 +2018,7 @@ const scenarios = {
     await settle('.home-inner');
     check(await page.evaluate(() => !document.querySelector('.home-inner').style.translate), 'nothing should be left on the list');
     // A flick that rolls into the end. From 235 px it gets there in the first frame after the finger left.
+    await page.evaluate(() => { document.querySelector('.home-inner').style.paddingBottom = '600px'; }); // an empty home screen is too short for this
     for (const room of [250, 235]) {
       await page.evaluate((left) => { const h = document.querySelector('#home'); h.scrollTop = h.scrollHeight - h.clientHeight - left; }, room);
       await page.waitForTimeout(200);

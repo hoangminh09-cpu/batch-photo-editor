@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#f0f0f0" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121212" media="(prefers-color-scheme: dark)" />
     <meta name="description" content="Product photo editor: cut-outs, backgrounds, shadows, retouch, resize, templates, video and batch editing, in your browser." />
-    <title>re:Photoroom</title>
+    <title>ReBatch</title>
     <!-- Batch used to live at this address. Old links to a project still work. -->
     <script>if (new URLSearchParams(location.search).has('projectId')) location.replace('./batch.html' + location.search);</script>
     <link rel="icon" href="./icons/icon-192.png" />
     <link rel="manifest" href="./manifest.webmanifest" />
     <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-    <meta name="apple-mobile-web-app-title" content="re:Photoroom" />
+    <meta name="apple-mobile-web-app-title" content="ReBatch" />
     <link rel="stylesheet" href="./styles.css" />
     <link rel="stylesheet" href="./studio.css" />
     <link rel="stylesheet" href="./tool.css" />
@@ -20,10 +20,10 @@
   <body data-view="home">
     <header class="topbar">
       <button class="icon-btn bar-glass editor-only" id="btnHome" title="Home" aria-label="Home"></button>
-      <span class="brand bar-glass home-only">
+      <button class="brand bar-glass home-only" id="btnTools" title="Tools" aria-label="ReBatch tools" aria-haspopup="menu" aria-expanded="false">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="13" y="3" width="8" height="8" rx="2"/><rect x="3" y="13" width="8" height="8" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2.2"/></svg></span>
-        <span class="brand-text">re:Photoroom</span>
-      </span>
+        <span class="brand-text">ReBatch</span>
+      </button>
       <div class="project-title-wrap bar-glass editor-only">
         <input id="docName" class="project-name" maxlength="80" aria-label="Design name" autocomplete="off" spellcheck="false" />
         <span id="saveState" class="save-state" role="status">Saved</span>

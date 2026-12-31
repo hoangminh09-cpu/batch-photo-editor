@@ -1,8 +1,8 @@
-# re:Photoroom
+# ReBatch
 
 A product-photo editor for the web, Android and iOS, built as a clean-room study project. It opens on one home screen (`index.html`), which also lists your saved work, designs and batches together:
 
-- **Choose photo**, **Take photo** or a **tool** opens the photo editor: one design at a time, with retouching, templates, resizing, collage and video.
+- **Choose photo**, **Take photo** or a tool behind the **ReBatch** button opens the photo editor: one design at a time, with retouching, templates, resizing, collage and video.
 - **Batch edit** starts a new batch (`batch.html`): up to 250 photos at once.
 
 In Batch you import a batch of photos, get automatic cut-outs, style one image and apply that look to the whole batch, then export everything. No server is involved, and the website needs no build step or dependencies.
@@ -60,7 +60,7 @@ The first photo without a plain backdrop asks which model to download:
 
 | Area | What it does |
 | --- | --- |
-| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. Tool shortcuts, your saved work, and *Copy to your designs* in a Batch photo's menu. |
+| **Start** | Choose or take a photo, or drag & drop. **Cut out on white** then removes the background and centres the product in one step. The first visit shows the three steps. The **ReBatch** button at the top opens the list of tools, and your saved work is below. *Copy to your designs* in a Batch photo's menu makes a design from it. |
 | **Cut-out** | Background remover, plus an editor where you tap things to erase or restore them, with brushes for details. |
 | **Retouch** | Paint over something and it is filled in from its surroundings. |
 | **Photo tools** | Crop, replace, *Improve lighting* for dark photos, *Match background* (tints the photo like its background), and **Enhance** (sharpens, cleans up and enlarges small or blurry photos with AI on the device, with a before / after view). Also adjustments, filters, six blur types, outline, reflection, perspective, blend modes, pattern. |
@@ -123,7 +123,7 @@ or `npx serve .`, or VS Code's Live Server extension.
 
 The apps are the same code in a [Capacitor](https://capacitorjs.com) shell. `npm run build` copies the site to `www/` and bundles `native/bridge.js` (saving, sharing, back button, haptics) into it. After changing web code, run the platform command again.
 
-On phones the UI switches to a bottom bar and an editor sheet with a live preview. Exports can be shared or saved: on Android to `Documents/rePhotoroom`, on iOS to the Files app.
+On phones the UI switches to a bottom bar and an editor sheet with a live preview. Exports can be shared or saved: on Android to `Documents/ReBatch`, on iOS to the Files app.
 
 **Setup (once):** Node 24+, then `npm install`.
 
@@ -168,7 +168,7 @@ The folder is already a ready-to-publish static site (relative paths only, `.noj
    cd re-photoroom
    git init
    git add .
-   git commit -m "re:Photoroom Batch static app"
+   git commit -m "ReBatch static app"
    git branch -M main
    git remote add origin https://github.com/hoangminh09-cpu/batch-photo-editor.git
    git push -u origin main

@@ -159,13 +159,13 @@ button, input, select, textarea { font: inherit; color: inherit; }
 button, select, summary, input[type='color'], input[type='checkbox'] { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.42; }
 /* Press feedback: every button gives a little under the pointer, and springs back. One with its own transition must list scale there too.
-   Three press something inside them instead: .home-tool and .tools-toggle (studio.css), and .card-open, which is invisible.
+   Not .card-open, which is invisible.
    Those on glass swell and brighten instead, see that section. */
 button, .btn, summary { transition: scale var(--press); }
-:is(button, .btn, summary):not(:disabled, .home-tool, .tools-toggle, .card-open):active { scale: calc(1 - 0.03 * var(--move)); }
+:is(button, .btn, summary):not(:disabled, .card-open):active { scale: calc(1 - 0.03 * var(--move)); }
 .btn:is(.primary, .danger-solid):active:not(:disabled) { filter: brightness(1.12); }
 /* Keep the full size clickable meanwhile, or a press near the edge is lost. */
-:is(button, .btn, summary):not(:disabled, .home-tool, .tools-toggle, .card-open):active::before { content: ''; position: absolute; inset: calc(-1.6% - 1px); }
+:is(button, .btn, summary):not(:disabled, .card-open):active::before { content: ''; position: absolute; inset: calc(-1.6% - 1px); }
 .hidden { display: none !important; }
 svg { flex: 0 0 auto; }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
@@ -200,7 +200,9 @@ body[data-view='home'], body:has(#emptyState:not(.hidden)) { background: var(--g
 .bar-glass { flex: none; display: flex; align-items: center; min-width: 0; height: 44px; }
 .topbar .btn.primary { box-shadow: 0 10px 36px rgb(0 0 0 / 0.16); }
 .topbar .btn { height: 44px; padding: 0 18px; }
-.brand { gap: 9px; padding: 0 16px 0 7px; user-select: none; }
+.brand { gap: 9px; padding: 0 14px 0 7px; border: 0; user-select: none; }
+.brand > svg { margin-left: -3px; transition: rotate 0.25s var(--glide); }
+.brand[aria-expanded='true'] > svg { rotate: 180deg; }
 .brand-text { font-weight: 700; font-size: var(--text-lg); letter-spacing: -0.01em; white-space: nowrap; }
 .brand-mark { width: 30px; height: 30px; border-radius: 50%; background: var(--nav); display: grid; place-items: center; color: #eaad98; }
 .project-title-wrap { flex: 0 1 auto; }
@@ -441,6 +443,9 @@ a.btn { text-decoration: none; }
   overflow: hidden auto;
 }
 .menu-list { position: relative; min-width: 210px; padding: 6px; }
+.menu.slim .menu-list { min-width: 0; width: clamp(132px, 33.3vw, 150px); padding: 5px; } /* a third of a phone */
+.menu.slim .menu-item { gap: 8px; padding: 6px 7px; font-size: var(--text-md); line-height: 1.2; }
+.menu.slim .menu-item svg { color: var(--accent); }
 .menu.moving { overflow: hidden; pointer-events: none; /* so a second tap reaches the button below */ transition: opacity 0.05s ease-out, left var(--press), top var(--press), width var(--press), height var(--press), border-radius 0.25s var(--glide); }
 .menu.moving .menu-list { transition: opacity 0.2s ease-out 0.05s, left var(--press), top var(--press); }
 .menu.moving .menu-item { pointer-events: auto; }
@@ -803,7 +808,7 @@ body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surfa
 .icon-btn.bar-glass, .btn.bar-glass { color: var(--glass-ink); }
 .btn.bar-glass { background: var(--glass); border-color: transparent; }
 :is(.glass-bar, .glass-rail, .bar-glass, .insp-tabs, .selection-bar, .stage-tools) :is(button, .btn):not(.active):hover:not(:disabled), .menu-item:hover:not(:disabled) { background: rgb(var(--edge-rgb) / 0.08); color: inherit; }
-:is(a, .btn, .icon-btn).bar-glass:hover:not(:disabled) { background: linear-gradient(rgb(var(--edge-rgb) / 0.06) 0 0), var(--glass); color: var(--glass-ink); }
+:is(a, .btn, .icon-btn, .brand).bar-glass:hover:not(:disabled) { background: linear-gradient(rgb(var(--edge-rgb) / 0.06) 0 0), var(--glass); color: var(--glass-ink); }
 @media (hover: none) { :is(.glass-bar, .bar-glass, .insp-tabs, .stage-tools) button:not(.active):hover:not(:disabled, :active) { background: none; } } /* a tap would leave it on */
 
 /* The floating bar on phones: Batch's tab bar, and the photo editor's rail while the phone is upright. On computers the rail stands at the left.

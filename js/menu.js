@@ -29,7 +29,7 @@ function restBox(menu, from, anchor) {
   const height = Math.min(full, Math.max(room(), 260));
   menu.style.maxHeight = `${height}px`;
   return {
-    left: Math.round(Math.max(EDGE, Math.min(innerWidth - width - EDGE, from.left + from.width - width))),
+    left: Math.round(Math.max(EDGE, Math.min(innerWidth - width - EDGE, menu.matches('.slim') ? from.left : from.left + from.width - width))),
     top: Math.round(below + height <= floor ? below : Math.max(EDGE, from.top - height - GAP)),
     width,
     height,
@@ -50,13 +50,13 @@ const itemsOf = (menu) => [...menu.querySelectorAll('.menu-item:not(:disabled)')
 const settled = (menu, then) => Promise.allSettled(menu.getAnimations().map((a) => a.finished)).then(then);
 
 /** Items are { label, icon, action, danger, disabled } or { sep: true }. The button of an open menu closes it. */
-export function openMenu(anchor, items) {
+export function openMenu(anchor, items, kind = '') {
   const again = open?.anchor === anchor || pressed === anchor;
   pressed = null;
   closeMenu();
   if (again) return;
   const menu = document.createElement('div');
-  menu.className = 'menu';
+  menu.className = `menu ${kind}`;
   menu.setAttribute('role', 'menu');
   const list = document.createElement('div');
   list.className = 'menu-list';

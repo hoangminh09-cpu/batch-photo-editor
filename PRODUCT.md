@@ -14,7 +14,7 @@ They may have one photo to fix or a whole batch to make consistent. They are sel
 
 ## Product Purpose
 
-re:Photoroom turns ordinary product photos into listing-ready images: it cuts out the product, replaces the background, corrects the light, sets the size and exports.
+ReBatch turns ordinary product photos into listing-ready images: it cuts out the product, replaces the background, corrects the light, sets the size and exports.
 
 It is heading toward being a free web app that the public can use. Success means a stranger can open the site, understand it without help, trust it with their photos and leave with usable images. It started as a personal, clean-room study project.
 
@@ -24,7 +24,7 @@ The editing runs on the user's own device. Photos are not uploaded, there is no 
 
 ## Operating Context
 
-- **One photo:** the home screen (`index.html`) opens the photo editor through Choose photo, Take photo or a tool shortcut.
+- **One photo:** the home screen (`index.html`) opens the photo editor through Choose photo, Take photo or a tool behind the ReBatch button.
 - **Many photos:** Batch (`batch.html`) takes up to 250 photos per batch. The user styles one, applies its look to the rest and exports a ZIP.
 - **Between the two:** a Batch photo opens in the photo editor and saves back into the batch, or is copied to a design of its own. The home screen lists designs and batches together.
 - **Where it runs:** phone and computer browsers, or installed to the home screen. Capacitor shells wrap the same code for Android and iOS.
@@ -54,12 +54,11 @@ The editing runs on the user's own device. Photos are not uploaded, there is no 
 **Terminology:** Batch, photo editor, cut-out, Fix cut-out, Redo cut-out, look (Copy look, Apply to all), section, design.
 
 **Undecided**
-- Whether to keep the name re:Photoroom for a public release. It refers to Photoroom, an unrelated company.
-- Whether to release in the app stores. That would need its own name, icon and app ID.
+- Whether to release in the app stores. That would need its own icon and app ID.
 
 ## Brand Commitments
 
-- Current name: re:Photoroom, with the existing app icon in `icons/`. See the undecided name above.
+- Name: ReBatch (re:Photoroom until 2026-12-31), with the existing app icon in `icons/`. Folder, storage and app IDs keep the old name, so saved work stays reachable.
 - Not affiliated with or endorsed by Photoroom. Never imply otherwise, and never use its code, images or trademarks as this product's own.
 - Existing interface copy is short and plain, and says what a feature does and where it falls short.
 

@@ -1,6 +1,6 @@
 {
   "appId": "com.rephotoroom.batch",
-  "appName": "re:Photoroom",
+  "appName": "ReBatch",
   "webDir": "www",
   "backgroundColor": "#ffffff",
   "plugins": {

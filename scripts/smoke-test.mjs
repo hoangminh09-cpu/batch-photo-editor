@@ -8,6 +8,7 @@ import { createServer } from 'node:http';
 import { mkdir, readFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { existsSync } from 'node:fs';
+import { build } from 'esbuild';
 import { chromium, devices, webkit } from 'playwright-core';
 import { topEdge } from './top-edge.js';
 import { createZip, uniqueNames } from '../js/zip.js';
@@ -263,7 +264,7 @@ const scenarios = {
             save: async (files) => {
               const b = new Uint8Array(await files[0].blob.arrayBuffer());
               window.calls.push(['save', files.map((f) => f.name), [...b.slice(0, 4)]]);
-              return 'Documents/rePhotoroom';
+              return 'Documents/ReBatch';
             },
           },
           set: (v) => (real = v),
@@ -1322,6 +1323,30 @@ const scenarios = {
     const errors = page.errors;
     await engine.close();
     return { errors };
+  },
+
+  /** Exports in the folder with the app's old name move to the new one. The plugin's web version stands in for a phone. */
+  async oldExports() {
+    const app = await serve('www');
+    const page = await open(phone, { url: app.url, path: 'index.html' });
+    const { outputFiles } = await build({ stdin: { contents: "export * from '@capacitor/filesystem'", resolveDir: '.' }, bundle: true, write: false, format: 'iife', globalName: 'files' });
+    const plugin = () => page.addScriptTag({ content: outputFiles[0].text });
+    await plugin();
+    await page.evaluate(async () => {
+      const { Directory, Filesystem } = window.files;
+      for (const path of ['rePhotoroom/Shoes 1/a.txt', 'rePhotoroom/Shoes 1/b.txt', 'rePhotoroom/Bags 2/c.txt', 'ReBatch/Hats 3/d.txt']) await Filesystem.writeFile({ directory: Directory.Documents, path, data: btoa(path), recursive: true });
+    });
+    await page.reload();
+    await page.waitForSelector('body[data-ready]');
+    await plugin();
+    const names = (path) => page.evaluate((path) => window.files.Filesystem.readdir({ directory: window.files.Directory.Documents, path }).then((r) => r.files.map((f) => f.name).sort().join(), () => 'none'), path);
+    for (let i = 0; i < 50 && await names('rePhotoroom') !== 'none'; i++) await page.waitForTimeout(100);
+    check(await names('rePhotoroom') === 'none', 'the old folder should be gone');
+    check(await names('ReBatch') === 'Bags 2,Hats 3,Shoes 1' && await names('ReBatch/Shoes 1') === 'a.txt,b.txt', `exports were lost: ${await names('ReBatch')} / ${await names('ReBatch/Shoes 1')}`);
+    const text = await page.evaluate(async () => (await window.files.Filesystem.readFile({ directory: window.files.Directory.Documents, path: 'ReBatch/Bags 2/c.txt' })).data);
+    check(text === btoa('rePhotoroom/Bags 2/c.txt'), 'a moved file changed');
+    app.close();
+    return page;
   },
 
   async offline() {

@@ -6,7 +6,7 @@ import { Haptics, ImpactStyle } from '@capacitor/haptics';
 import { Share } from '@capacitor/share';
 
 const SHARE_DIR = 'exports';
-const SAVE_DIR = 'rePhotoroom';
+const SAVE_DIR = 'ReBatch';
 // Multiple of 3, so every base64 chunk stands alone and can be appended.
 const CHUNK = 3 * 512 * 1024;
 
@@ -26,6 +26,17 @@ async function writeBlob(directory, path, blob) {
   }
   return uri;
 }
+
+/** Brings along the exports from when the app was called re:Photoroom. Never asks for access, and deletes the old folder only once it is empty. */
+async function moveOldExports() {
+  const [directory, old] = [Directory.Documents, 'rePhotoroom'];
+  if ((await Filesystem.checkPermissions()).publicStorage !== 'granted') return;
+  const { files } = await Filesystem.readdir({ directory, path: old });
+  await Filesystem.mkdir({ directory, path: SAVE_DIR, recursive: true }).catch(() => {}); // it may be there already
+  for (const { name } of files) await Filesystem.rename({ directory, from: `${old}/${name}`, to: `${SAVE_DIR}/${name}` }).catch(() => {});
+  await Filesystem.rmdir({ directory, path: old });
+}
+moveOldExports().catch(() => {}); // usually there is no such folder
 
 window.NativeBridge = {
   platform: Capacitor.getPlatform(),
@@ -50,7 +61,7 @@ window.NativeBridge = {
     const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, '-');
     const dir = `${SAVE_DIR}/${folder} ${stamp}`;
     for (const f of files) await writeBlob(Directory.Documents, `${dir}/${f.name}`, f.blob);
-    return Capacitor.getPlatform() === 'ios' ? `Files › On My iPhone › re:Photoroom › ${dir}` : `Documents/${dir}`;
+    return Capacitor.getPlatform() === 'ios' ? `Files › On My iPhone › ReBatch › ${dir}` : `Documents/${dir}`;
   },
 
   haptic: () => Haptics.impact({ style: ImpactStyle.Light }).catch(() => {}),

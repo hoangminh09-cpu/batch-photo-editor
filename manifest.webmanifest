@@ -1,6 +1,6 @@
 {
-  "name": "re:Photoroom",
-  "short_name": "re:Photoroom",
+  "name": "ReBatch",
+  "short_name": "ReBatch",
   "description": "Product-photo editor that runs on your device.",
   "id": "./",
   "start_url": "./",

@@ -21,68 +21,26 @@ import { closeMenu, openMenu } from '../menu.js';
 const { ed, storePhoto } = E;
 
 /* --------------------------------------------------------------- tools */
-/** The first six always show on the home screen, the rest slide open below them after All tools. */
+/** Listed in the panel that grows out of the app's name. */
 const TOOLS = [
-  ['remove', 'Cut-out', 'Erase background', 'scissors'],
-  ['scenes', 'AI backgrounds', 'Put it in a scene', 'sparkles'],
-  ['retouch', 'Retouch', 'Remove objects', 'edit'],
-  ['enhance', 'Enhance', 'Sharpen with AI', 'star'],
-  ['resize', 'Resize', `${SIZES.length} ready sizes`, 'expand'],
-  ['templates', 'Templates', 'Product layouts', 'layout'],
-  ['shadows', 'Shadows', 'Soft, hard, floating', 'shadow'],
-  ['expand', 'Expand', 'Extend the picture', 'zoomOut'],
-  ['collage', 'Collage', 'Combine photos', 'shapes'],
-  ['animate', 'Animate', 'Photo to video', 'play'],
-  ['ai', 'AI studio', 'Models, flat lays', 'user'],
-  ['blank', 'Blank canvas', 'Start from any size', 'plus'],
+  ['remove', 'Cut-out', 'scissors'],
+  ['scenes', 'AI backgrounds', 'sparkles'],
+  ['retouch', 'Retouch', 'edit'],
+  ['enhance', 'Enhance', 'star'],
+  ['resize', 'Resize', 'expand'],
+  ['templates', 'Templates', 'layout'],
+  ['shadows', 'Shadows', 'shadow'],
+  ['expand', 'Expand', 'zoomOut'],
+  ['collage', 'Collage', 'shapes'],
+  ['animate', 'Animate', 'play'],
+  ['ai', 'AI studio', 'user'],
+  ['blank', 'Blank canvas', 'plus'],
 ];
-const toolButton = ([id, n, desc, ic]) => `<button class="home-tool" data-tool="${id}"><span class="tool-face"><i>${icon(ic, 20)}</i><b>${n}</b><span>${desc}</span></span></button>`;
-
-const isPhone = matchMedia('(pointer: coarse) and (max-width: 560px), (pointer: coarse) and (max-height: 560px)');
-const lessMotion = matchMedia('(prefers-reduced-motion: reduce)');
-/** On phones a tapped tool springs back like an iPhone app icon. Also covers taps too short to show the pressed state. */
-function popTool(button) {
-  if (!isPhone.matches || lessMotion.matches) return;
-  const face = button.querySelector('.tool-face');
-  const [spring, low] = [400, 0.92];
-  const now = +getComputedStyle(face).scale || 1;
-  const press = Math.max(0, 70 * (now - low) / (1 - low)); // none left after a long press
-  const total = press + spring;
-  const frames = [{ scale: now, offset: 0, easing: 'ease-out' }];
-  for (let t = 0; t <= spring; t += 16) {
-    // A lightly damped spring: about 2% past full size, then still.
-    const swing = Math.exp(-0.0115 * t) * (Math.cos(0.0264 * t) + 0.436 * Math.sin(0.0264 * t));
-    frames.push({ scale: 1 - (1 - low) * swing, offset: (press + t) / total });
-  }
-  frames.at(-1).scale = 1;
-  face.animate(frames, total);
-}
-
-let allTools = false;
-const toolsLabel = () => (allTools ? 'Fewer tools' : 'All tools');
-function toggleTools(button, byKeyboard) {
-  const home = $('home');
-  const tools = button.parentElement;
-  const more = tools.querySelector('.more-tools');
-  allTools = !allTools;
-  tools.classList.toggle('all', allTools);
-  button.querySelector('span').textContent = toolsLabel();
-  // The new tools come before this button, so the keyboard goes back to the first of them.
-  if (allTools && byKeyboard) more.querySelector('.home-tool').focus({ preventScroll: true });
-  if (tools.classList.contains('moving')) return; // pressed again on the way: the steps below carry on
-  tools.classList.add('moving');
-  requestAnimationFrame(function step() {
-    // Closing takes away what is above the button, so stop it before it slides under the top bar.
-    const hidden = document.querySelector('.topbar').getBoundingClientRect().bottom + 60 - button.getBoundingClientRect().top;
-    if (!allTools && hidden > 0) home.scrollTop -= hidden;
-    if (more.getAnimations().length) {
-      requestAnimationFrame(step);
-      return;
-    }
-    tools.classList.remove('moving');
-    if (allTools) more.querySelector(':focus-visible')?.scrollIntoView({ block: 'nearest', behavior: lessMotion.matches ? 'auto' : 'smooth' });
-  });
-}
+const toolsMenu = (anchor) => openMenu(anchor, [
+  { label: 'Batch edit', icon: 'batch', action: () => (location.href = './batch.html?new') },
+  { sep: true },
+  ...TOOLS.map(([id, label, ic]) => ({ label, icon: ic, action: () => runTool(id) })),
+], 'slim');
 
 /** Creates a design from a photo, then runs the chosen tool on it. */
 async function start(tool, files) {
@@ -277,9 +235,6 @@ async function renderHome() {
         ${isTouch ? `<button class="btn" data-home="camera">${icon('camera', 17)} Take photo</button>` : ''}
         <a class="btn" id="openBatch" href="./batch.html?new" title="Edit up to 250 photos at once">${icon('batch', 17)} Batch edit</a></div></div></section>
     ${isFirstVisit(work) ? firstSteps() : ''}
-    <h2 class="home-title">Tools</h2>
-    <div class="home-tools${allTools ? ' all' : ''}">${TOOLS.slice(0, 6).map(toolButton).join('')}<div class="more-tools"><div>${TOOLS.slice(6).map(toolButton).join('')}</div></div>
-      <button class="tools-toggle" data-home="tools"><span>${toolsLabel()}</span> ${icon('chevronDown', 16)}</button></div>
     <h2 class="home-title">Your work</h2>
     ${work.length
       ? `<div class="projects-grid">${work.map(card).join('')}</div>`
@@ -461,6 +416,8 @@ function goBack() {
 function bind() {
   for (const [id, ic] of [['btnHome', 'home'], ['btnUndo', 'undo'], ['btnRedo', 'redo'], ['btnZoomIn', 'zoomIn'], ['btnZoomOut', 'zoomOut']]) $(id).innerHTML = icon(ic, 18);
   $('btnExport').innerHTML = `${icon('download', 16)}<span>Export</span>`;
+  $('btnTools').insertAdjacentHTML('beforeend', icon('chevronDown', 14));
+  $('btnTools').onclick = () => toolsMenu($('btnTools'));
   $('btnHome').onclick = () => (ed.doc ? showHome() : undefined);
   $('btnUndo').onclick = E.undo;
   $('btnRedo').onclick = E.redo;
@@ -497,15 +454,10 @@ function bind() {
     const b = e.target.closest('button');
     const d = b?.dataset;
     if (!d) return;
-    if (d.tool) {
-      popTool(b);
-      await runTool(d.tool);
-    }
-    else if (d.open) await openDesign(d.open);
+    if (d.open) await openDesign(d.open);
     else if (d.dmenu) designMenu(b, d.dmenu);
     else if (d.bmenu) batchMenu(b, d.bmenu);
     else if (d.home === 'service') connectDialog();
-    else if (d.home === 'tools') toggleTools(b, !e.detail);
     else if (d.home) {
       const files = await pickFiles({ multiple: d.home === 'photo', camera: d.home === 'camera' });
       if (files.length) await start('open', files);
