@@ -24,13 +24,16 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 .tiles :nth-child(2) { --n: 1; }
 .tiles :nth-child(3) { --n: 2; }
 .tiles :nth-child(4) { --n: 3; }
-.tiles i, .tiles div::after { content: ''; position: absolute; inset: 0; background: url(icons/tiles-products.webp) 50% calc(var(--n) * 100% / 3) / auto 400%; }
-.tiles i { background-image: url(icons/tiles-before.webp); clip-path: inset(0 0 0 100%); }
+.tiles i::before, .tiles div::after { content: ''; position: absolute; inset: 0; background: url(icons/tiles-products.webp) 50% calc(var(--n) * 100% / 3) / auto 400%; }
+.tiles i::before { background-image: url(icons/tiles-before.webp); }
+/* A window that slides away while its picture stays in place. Animating a clip-path would draw every frame again. */
+.tiles i { position: absolute; inset: 0; overflow: hidden; transform: translateX(100%); }
+.tiles i::before { transform: translateX(-100%); }
 @media (prefers-reduced-motion: no-preference) {
-  .tiles.messy i { animation: tile-clean 0.8s ease-in-out calc(0.6s + var(--n) * 0.45s) backwards paused; }
-  .tiles.clean i { animation-play-state: running; }
+  .tiles.messy i, .tiles.messy i::before { animation: tile-clean 0.8s ease-in-out calc(0.6s + var(--n) * 0.45s) backwards paused; }
+  .tiles.clean i, .tiles.clean i::before { animation-play-state: running; }
 }
-@keyframes tile-clean { from { clip-path: inset(0); } }
+@keyframes tile-clean { from { transform: none; } }
 .card-open { position: absolute; inset: 0; z-index: 1; border: 0; background: none; border-radius: inherit; }
 
 /* -------------------------------------------------------------- editor */
@@ -42,7 +45,7 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 .glass-rail { position: absolute; z-index: 2; left: 12px; top: var(--topbar-h); width: 76px; max-height: calc(100% - var(--topbar-h) - 12px); padding: 4px; display: flex; flex-direction: column; overflow-y: auto; scrollbar-width: none; }
 .rail::-webkit-scrollbar { display: none; }
 .glass-rail button { flex: 0 0 60px; border-radius: 24px; }
-.glass-rail::before { left: 4px; right: 4px; top: calc(4px + var(--at, 0) * 60px); height: 60px; border-radius: 24px; transition: top var(--press); }
+.glass-rail::before { left: 4px; right: 4px; top: 4px; height: 60px; border-radius: 24px; translate: 0 calc(var(--at, 0) * 100%); transition: translate var(--press); }
 .frame { position: relative; flex: none; box-shadow: var(--shadow-md); background: var(--checker); }
 .frame canvas { width: 100%; height: 100%; display: block; }
 #guides { position: absolute; inset: 0; pointer-events: none; }
@@ -67,8 +70,8 @@ body[data-view='editor'] .home, body[data-view='editor'] .home-only { display: n
 /* The design is being edited: its box would be in the wrong place, and the panels do not respond. */
 .frame:has(> .handoff:not(.leaving)) .sel-box { visibility: hidden; }
 .side-panel, .rail { transition: opacity 0.25s ease-out; }
-.rail.glass-bar::before { transition: left var(--press); }
-.rail.glass-bar { transition: width var(--press), height var(--press), opacity 0.25s ease-out; }
+.rail.glass-bar::before { transition: translate var(--press); }
+.rail.glass-bar { transition: scale var(--press), opacity 0.25s ease-out; }
 .editor:has(.frame > .handoff:not(.leaving)) :is(.side-panel, .rail) { opacity: 0.5; }
 .stage-tools { position: absolute; right: 12px; bottom: 12px; display: flex; align-items: center; }
 .stage-tools.side { flex-direction: column; }

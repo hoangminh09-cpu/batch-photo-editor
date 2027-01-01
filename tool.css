@@ -15,7 +15,7 @@
 .tool-foot :is(.tool-card, .bar-glass, .glass-bar) { pointer-events: auto; }
 .tool-foot .glass-bar { position: relative; bottom: auto; margin: 0; flex: none; }
 /* The strongest pill: there is often nothing behind this glass that a clear one would show against. */
-.tool-foot .glass-bar::before { background: var(--pick); transition: left var(--press); }
+.tool-foot .glass-bar::before { background: var(--pick); transition: translate var(--press); }
 .tool-foot .glass-bar button { transition: color var(--fast), scale var(--press); }
 .tool-foot .glass-bar button.active { color: var(--on-pick); }
 .tool-foot .glass-bar button.active:focus-visible { outline-color: var(--on-pick); }

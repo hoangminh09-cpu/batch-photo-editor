@@ -36,6 +36,8 @@ const server = createServer(async (req, res) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
 const base = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ channel: 'chrome' });
+/** In the page: whether the menu is open and has stopped moving. */
+const menuStill = () => document.querySelector('.menu')?.getAnimations().length === 0;
 const check = (cond, msg) => {
   if (!cond) throw new Error(msg);
 };
@@ -203,7 +205,7 @@ function pressing(page) {
 async function toolsPanel(page, where) {
   const button = page.locator('#btnTools');
   const menu = page.locator('.menu');
-  const still = () => page.waitForFunction(() => document.querySelector('.menu:not(.moving)'));
+  const still = () => page.waitForFunction(menuStill);
   const gone = () => page.waitForFunction(() => !document.querySelector('.menu'));
   await button.click();
   await still();
@@ -211,7 +213,8 @@ async function toolsPanel(page, where) {
   const [from, box] = [await button.boundingBox(), await menu.boundingBox()];
   const screen = page.viewportSize();
   check(box.x >= 0 && box.y >= 0 && box.x + box.width <= screen.width && box.y + box.height <= screen.height, `${where}: the tools panel leaves the screen: ${JSON.stringify(box)}`);
-  check(box.width >= 130 && box.width <= 152, `${where}: the tools panel should be about a third of a phone wide: ${box.width}`);
+  check(box.width >= 180 && box.width <= 222 && (screen.width < 375 || screen.width > 480 || box.width < screen.width / 2), `${where}: the tools panel should be almost half a phone wide: ${box.width}`);
+  check(await page.locator('.menu-item span').evaluateAll((els) => els.every((el) => el.getClientRects().length === 1 && el.offsetHeight < 30)), `${where}: a name takes two lines`);
   check(Math.abs(box.x - from.x) < 2, `${where}: the tools panel should sit at its button: ${box.x}, ${from.x}`);
   const items = page.locator('.menu-item');
   check(await items.count() === 13, `${where}: expected Batch edit and 12 tools`);
@@ -1550,7 +1553,7 @@ const scenarios = {
     const { all, seen } = pressing(page);
     await all('home');
     await page.click('#btnTools');
-    await page.waitForFunction(() => document.querySelector('.menu:not(.moving)'));
+    await page.waitForFunction(menuStill);
     await all('tools panel');
     await page.keyboard.press('Escape');
     await page.begin('blank', 0);
@@ -1628,7 +1631,7 @@ const scenarios = {
       const labels = [...el.querySelectorAll('span')].map((x) => x.getBoundingClientRect());
       return {
         left: r.left, right: innerWidth - r.right, under: innerHeight - r.bottom, top: r.top, filter: getComputedStyle(el).backdropFilter, shown: pill.opacity === '1',
-        off: on && Math.abs(r.left + parseFloat(pill.left) + parseFloat(pill.width) / 2 - on.left - on.width / 2),
+        off: on && Math.abs(r.left + parseFloat(pill.left) + parseFloat(pill.width) * (el.style.getPropertyValue('--at') || 0) + parseFloat(pill.width) / 2 - on.left - on.width / 2),
         tight: labels.some((l, i) => l.left < (i ? labels[i - 1].right + 2 : r.left + 8) || l.right > r.right - 8),
       };
     }, sel);
@@ -1674,7 +1677,7 @@ const scenarios = {
         const buttons = glass.filter((el) => !el.matches('.menu, .modal')).flatMap((el) => (el.matches('button, a') ? [el] : [...el.querySelectorAll('button')])).filter((b) => b.offsetWidth);
         return [
           glass.flatMap((a, i) => glass.slice(i + 1).filter((b) => over(a, b)).map((b) => `${name(a)} and ${name(b)}`)),
-          buttons.filter((b) => b.offsetWidth < 44 || b.offsetHeight < 44).map((b) => `${name(b)} ${b.offsetWidth}x${b.offsetHeight}`),
+          buttons.map((b) => [b, b.getBoundingClientRect()]).filter(([, r]) => r.width < 43.9 || r.height < 43.9).map(([b, r]) => `${name(b)} ${r.width}x${r.height}`),
         ];
       });
       check(!stacked.length, `${where}: glass on glass: ${stacked}`);
@@ -1705,7 +1708,7 @@ const scenarios = {
     const full = await width();
     await wheel(120);
     const compact = await width();
-    check(compact < full - 15 && await page.isHidden('#rail.compact span'), `the bar should shrink: ${full} to ${compact}`);
+    check(compact < full - 15 && await page.locator('#rail.compact span').first().evaluate((el) => getComputedStyle(el).opacity === '0'), `the bar should shrink: ${full} to ${compact}`);
     await wellPlaced('shrunk bar');
     await wheel(-30);
     check(Math.abs(await width() - full) < 1, 'the bar should grow again on the way up');
@@ -1839,27 +1842,29 @@ const scenarios = {
       window.held = menu.getAnimations({ subtree: true });
       for (const a of window.held) { a.pause(); a.currentTime = t; }
       const box = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
-      return { menu: box(menu), item: box(menu.querySelector('.menu-item')), button: box(button), room: innerWidth };
+      return { menu: box(menu), item: box(menu.querySelector('.menu-item')), button: box(button), room: innerWidth, moves: window.held.map((a) => a.transitionProperty) };
     }, [sel, ms]);
     const settle = async (left) => {
       await page.evaluate(() => window.held.forEach((a) => a.finish()));
-      await page.waitForFunction((n) => !document.querySelector('.menu.moving') && document.querySelectorAll('.menu').length === n, left, { timeout: 3000 });
+      await page.waitForFunction((n) => document.querySelectorAll('.menu').length === n && [...document.querySelectorAll('.menu')].every((m) => !m.getAnimations().length), left, { timeout: 3000 });
     };
     const near = (a, b, by = 1) => a.every((v, i) => Math.abs(v - b[i]) <= by);
     const count = () => page.evaluate(() => window.__rePhotoroom.store.itemCount);
     const morphs = async (name, sel) => {
       const start = await press(sel, 0);
-      check(near(start.menu, start.button), `${name}: should start as its button: ${JSON.stringify(start)}`);
+      check(start.moves.sort().join() === 'opacity,scale', `${name}: anything else is drawn again for every frame: ${start.moves}`);
+      const [x, y] = [0, 1].map((i) => start.button[i] + start.button[i + 2] / 2);
+      check(start.menu[0] <= x && start.menu[0] + start.menu[2] >= x && Math.min(Math.abs(start.menu[1] - y), Math.abs(start.menu[1] + start.menu[3] - y)) < start.button[3] / 2 + 8, `${name}: should start at its button: ${JSON.stringify(start)}`);
       await settle(1);
       const end = await page.evaluate(() => { const r = (el) => { const b = el.getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; }; return { menu: r(document.querySelector('.menu')), item: r(document.querySelector('.menu-item')) }; });
       const [, top, , height] = start.button;
       const gap = end.menu[1] > top ? end.menu[1] - top - height : top - end.menu[1] - end.menu[3];
       check(Math.abs(gap - 6) <= 1, `${name}: should settle beside its button, not ${gap}px away`);
       check(end.menu[0] >= 7 && end.menu[0] + end.menu[2] <= start.room - 7, `${name}: should stay on screen`);
-      check(near(start.item, end.item), `${name}: the items should not move: ${start.item} to ${end.item}`);
+      check(start.menu[3] < end.menu[3] * 0.4, `${name}: should start small: ${start.menu}`);
       await page.shot(`menu-${name}`);
       const back = await press(sel, 75);
-      check(back.menu[3] < end.menu[3] * 0.8 && near(back.item, end.item), `${name}: a second press should shrink it: ${JSON.stringify(back)}`);
+      check(back.menu[3] < end.menu[3] * 0.8, `${name}: a second press should shrink it: ${JSON.stringify(back)}`);
       await settle(0);
       return end.menu[1] > top;
     };
@@ -1991,9 +1996,9 @@ const scenarios = {
   async tiles() {
     const page = await open({ viewport: { width: 1366, height: 420 } }); // too low for the row, so it has to wait
     const states = () => page.evaluate(() => document.querySelector('.tiles').getAnimations({ subtree: true }).map((a) => a.playState).join());
-    const messy = () => page.evaluate(() => [...document.querySelectorAll('.tiles i')].filter((i) => getComputedStyle(i).clipPath !== 'inset(0px 0px 0px 100%)').length);
+    const messy = () => page.evaluate(() => [...document.querySelectorAll('.tiles i')].filter((i) => i.getBoundingClientRect().left < i.parentElement.getBoundingClientRect().right - 1).length);
     await page.waitForTimeout(400);
-    check(await states() === 'paused,paused,paused,paused' && await messy() === 4, `out of view the row should wait: ${await states()}`);
+    check(await states() === Array(8).fill('paused').join() && await messy() === 4, `out of view the row should wait: ${await states()}`);
     await page.shot('tiles-messy');
     await page.setViewportSize({ width: 1366, height: 820 });
     await page.waitForFunction(() => document.querySelector('.tiles.clean'));
@@ -2461,7 +2466,7 @@ const scenarios = {
     check(!(await item()).cutoutOk, 'closing must not change the photo');
     await edit();
     await page.click('#tReset');
-    await page.waitForSelector('.menu:not(.moving)');
+    await page.waitForFunction(menuStill);
     const photo = await page.locator('.tool-stage > canvas').boundingBox();
     await page.mouse.click(photo.x + 20, photo.y + 20);
     await page.waitForSelector('.menu', { state: 'detached' });

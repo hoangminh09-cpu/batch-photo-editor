@@ -86,13 +86,11 @@
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, system-ui, sans-serif;
   --fast: 0.15s ease-out;
   --glide: cubic-bezier(0.2, 0, 0, 1); /* for things with weight that must not overshoot: the phone sheet */
-  --spring: var(--glide); /* older browsers */
+  /* A damped spring that goes 4% too far. Not linear(): Safari then draws every frame itself, at half speed in Low Power Mode.
+     For the same reason, animate only opacity, scale, translate, rotate and transform. */
+  --spring: cubic-bezier(0.3, 0.35, 0.15, 1.25);
   --press: 0.4s var(--spring);
   --move: 1; /* 0 for people who ask for less motion: fades stay, movement goes */
-}
-@supports (transition-timing-function: linear(0, 1)) {
-  /* A damped spring that goes 3% too far. */
-  :root { --spring: linear(0, 0.036, 0.124, 0.24, 0.366, 0.491, 0.607, 0.709, 0.795, 0.865, 0.92, 0.961, 0.99, 1.01, 1.023, 1.029, 1.031, 1.031, 1.028, 1.025, 1.021, 1.017, 1.013, 1.006, 1); }
 }
 /* The home indicator of an iPhone is only a thin line, so the bar may reach into its area. */
 .is-ios { --bar-gap: max(12px, calc(var(--safe-bottom) - 13px)); }
@@ -390,23 +388,19 @@ a.btn { text-decoration: none; }
 .tile-add svg { color: var(--accent); }
 
 /* ------------------------------------------------------------- Dropdown menu */
-/* It grows out of its button, see menu.js. Opacity comes first: with less motion only that is left. */
+/* It grows out of its button: menu.js sets where from. */
 .menu {
   position: fixed;
   z-index: 80;
   max-height: calc(100dvh - 16px);
   overflow: hidden auto;
+  transition: scale var(--press), opacity 0.15s ease-out;
 }
+@starting-style { .menu { opacity: 0; scale: calc(1 - 0.7 * var(--move)); } }
+.menu.leaving { opacity: 0; scale: calc(1 - 0.7 * var(--move)); transition-duration: 0.15s; transition-timing-function: ease-out; }
 .menu-list { position: relative; min-width: 210px; padding: 6px; }
-.menu.slim .menu-list { min-width: 0; width: clamp(132px, 33.3vw, 150px); padding: 5px; } /* a third of a phone */
-.menu.slim .menu-item { gap: 8px; padding: 6px 7px; font-size: var(--text-md); line-height: 1.2; }
+.menu.slim .menu-list { min-width: 0; width: clamp(180px, 48vw, 220px); } /* almost half a phone, and the longest name on one line */
 .menu.slim .menu-item svg { color: var(--accent); }
-.menu.moving { overflow: hidden; pointer-events: none; /* so a second tap reaches the button below */ transition: opacity 0.05s ease-out, left var(--press), top var(--press), width var(--press), height var(--press), border-radius 0.25s var(--glide); }
-.menu.moving .menu-list { transition: opacity 0.2s ease-out 0.05s, left var(--press), top var(--press); }
-.menu.moving .menu-item { pointer-events: auto; }
-.menu.small, .menu.small .menu-list { opacity: 0; }
-.menu.moving.leaving { transition-timing-function: ease-out, var(--glide), var(--glide), var(--glide), var(--glide), var(--glide); transition-duration: 0.09s, 0.15s, 0.15s, 0.15s, 0.15s, 0.15s; transition-delay: 0.06s, 0s, 0s, 0s, 0s, 0s; /* it fades once it is small */ }
-.menu.moving.leaving .menu-list { transition-timing-function: ease-out, var(--glide), var(--glide); transition-duration: 0.06s, 0.15s, 0.15s; transition-delay: 0s; }
 .menu-item {
   display: flex;
   align-items: center;
@@ -645,8 +639,9 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
 .projects-foot { margin-top: 40px; font-size: var(--text-sm); color: var(--muted); }
 
 /* ------------------------------------------------------------- Modals */
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.4); z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; transition: background-color 0.25s ease-out; }
-/* It fades by itself: inside a parent that fades, glass cannot blur the page. */
+.modal-backdrop { position: fixed; inset: 0; z-index: 100; display: flex; align-items: center; justify-content: center; padding: 20px; }
+/* The dark and the dialog fade by themselves: inside a parent that fades, glass cannot blur the page. */
+.modal-backdrop::before { content: ''; position: absolute; z-index: -1; inset: 0; background: rgba(0, 0, 0, 0.4); transition: opacity 0.25s ease-out; }
 .modal {
   width: 100%;
   max-width: 480px;
@@ -657,10 +652,10 @@ input[type='range']:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 3px var(
   transition: scale var(--press), translate var(--press), opacity 0.25s ease-out;
 }
 @starting-style {
-  .modal-backdrop:not(.swap) { background: transparent; } /* one dialog after another: the dark behind them stays */
+  .modal-backdrop:not(.swap)::before { opacity: 0; } /* one dialog after another: the dark behind them stays */
   .modal { opacity: 0; scale: calc(1 - 0.06 * var(--move)); }
 }
-.modal-backdrop.leaving { background: transparent; transition-duration: 0.15s; }
+.modal-backdrop.leaving::before { opacity: 0; transition-duration: 0.15s; }
 .leaving > .modal { opacity: 0; scale: calc(1 - 0.03 * var(--move)); transition-duration: 0.15s; transition-timing-function: ease-out; }
 .modal.wide { max-width: 720px; }
 /* The frame is glass. What is read or filled in sits on a solid panel inside, with a corner that follows the frame. */
@@ -769,22 +764,24 @@ body:has(.modal-backdrop) :is(.toast, .matte-progress) { background: var(--surfa
   width: min(440px, calc(100% - 2 * var(--bar-side))); height: var(--bar-h);
   padding: 4px;
   border-radius: 999px;
-  transition: width var(--press), height var(--press), opacity 0.2s ease-out;
+  transform-origin: 50% 100%;
+  transition: scale var(--press), opacity 0.2s ease-out;
 }
 .glass-bar::before, .glass-rail::before { content: ''; position: absolute; border-radius: 999px; background: var(--glass-on); box-shadow: var(--glass-on-edge); }
-.glass-bar::before { top: 4px; bottom: 4px; left: calc(4px + var(--at, 0) * (100% - 8px) / var(--n, 1)); width: calc((100% - 8px) / var(--n, 1)); }
+.glass-bar::before { top: 4px; bottom: 4px; left: 4px; width: calc((100% - 8px) / var(--n, 1)); translate: calc(var(--at, 0) * 100%); }
 .glass-bar:not(:has(button.active:not(:disabled)))::before { opacity: 0; }
 .glass-bar button, .glass-rail button {
   position: relative; flex: 1 1 0; min-width: 0; height: auto; padding: 0; border: 0; border-radius: 999px; background: none;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   font-size: 11px; font-weight: 500; line-height: 14px; white-space: nowrap; color: inherit;
 }
-.glass-bar button span { max-width: none; height: 14px; overflow: visible; transition: height var(--press), margin var(--press), opacity 0.15s ease-out; }
-.glass-bar svg { width: 23px; height: 23px; }
+.glass-bar button span { max-width: none; height: 14px; overflow: visible; transition: opacity 0.15s ease-out; }
+.glass-bar svg { width: 23px; height: 23px; transition: scale var(--press), translate var(--press); }
 .glass-bar button:focus-visible { outline-offset: -3px; }
-/* While the page scrolls down. The buttons stay 44 px high. */
-.glass-bar.compact { width: calc(var(--n, 1) * 58px + 8px); height: 52px; }
-.glass-bar.compact button span { height: 0; margin-top: -3px; opacity: 0; }
+/* While the page scrolls down. The buttons stay 44 px high. The icons keep their size and move to the middle. */
+.glass-bar.compact { scale: 0.85; }
+.glass-bar.compact button span { opacity: 0; }
+.glass-bar.compact svg { scale: 1.18; translate: 0 8.5px; }
 /* A sheet or a dialog takes its place. */
 body.editing .tabbar, body:has(:is(.modal-backdrop:not(.leaving), .matte-ask[open])) :is(.glass-bar, .stage-tools) { opacity: 0; pointer-events: none; }
 .topbar > * { transition: opacity 0.2s ease-out, scale var(--press), background var(--fast); }

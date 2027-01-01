@@ -1,24 +1,24 @@
-/** The dropdown menu of both pages. It grows out of its button, settles beside it, and shrinks back into it. */
+/** The dropdown menu of both pages. It grows out of its button, and shrinks back into it. */
 import { bend } from './glass.js';
 import { escapeHtml, svgIcon } from './util.js';
 
 const GAP = 6; // px between the button and the menu. Covering it would put an item under the finger.
 const EDGE = 8; // px kept free around the screen
-const calm = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-let open = null; // { menu, anchor, rest }: rest is the box where the menu settles
+let open = null; // { menu, anchor }
 let byKeyboard = false; // how the last button was pressed
 let pressed = null; // the button whose press just closed its menu, so the click that follows does not reopen it
 
 function boxOf(button) {
   const r = button.getBoundingClientRect();
   const { offsetWidth: width, offsetHeight: height } = button; // it may still be springing back from the press
-  return { left: r.left + (r.width - width) / 2, top: r.top + (r.height - height) / 2, width, height, radius: getComputedStyle(button).borderRadius };
+  return { left: r.left + (r.width - width) / 2, top: r.top + (r.height - height) / 2, width, height };
 }
 
-function restBox(menu, from, anchor) {
-  const { width: w, height: full } = menu.getBoundingClientRect();
-  const width = Math.ceil(w);
+/** Puts the menu beside its button, and lets it grow from there. */
+function place(menu, from, anchor) {
+  const { offsetWidth, offsetHeight: full } = menu; // without the scale it starts with
+  const width = offsetWidth + 1; // it was rounded, and must not cut a name
   const below = from.top + from.height + GAP;
   // The floating bars are glass too, so the menu stays between them, and scrolls if it has to.
   const edge = (sel) => [...document.querySelectorAll(sel)].find((el) => el.offsetWidth && !el.contains(anchor))?.getBoundingClientRect();
@@ -27,21 +27,10 @@ function restBox(menu, from, anchor) {
   const room = () => Math.max(floor - below, from.top - GAP - ceiling);
   if (room() < Math.min(full, 260)) [floor, ceiling] = [innerHeight - EDGE, EDGE]; // a phone on its side: over the bars after all
   const height = Math.min(full, Math.max(room(), 260));
-  menu.style.maxHeight = `${height}px`;
-  return {
-    left: Math.round(Math.max(EDGE, Math.min(innerWidth - width - EDGE, menu.matches('.slim') ? from.left : from.left + from.width - width))),
-    top: Math.round(below + height <= floor ? below : Math.max(EDGE, from.top - height - GAP)),
-    width,
-    height,
-    radius: '',
-  };
-}
-
-/** Gives the menu this box. The items stay where they are on screen, so the box uncovers them. */
-function shape(menu, box, rest) {
-  const px = (o) => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, `${v}px`]));
-  Object.assign(menu.style, px({ left: box.left, top: box.top, width: box.width, height: box.height }), { borderRadius: box.radius });
-  Object.assign(menu.firstChild.style, px({ left: rest.left - box.left, top: rest.top - box.top, width: rest.width }));
+  const left = Math.round(Math.max(EDGE, Math.min(innerWidth - width - EDGE, menu.matches('.slim') ? from.left : from.left + from.width - width)));
+  const fits = below + height <= floor;
+  const top = Math.round(fits ? below : Math.max(EDGE, from.top - height - GAP));
+  Object.assign(menu.style, { left: `${left}px`, top: `${top}px`, width: `${width}px`, maxHeight: `${height}px`, transformOrigin: `${from.left + from.width / 2 - left}px ${fits ? 0 : 100}%` });
 }
 
 const itemsOf = (menu) => [...menu.querySelectorAll('.menu-item:not(:disabled)')];
@@ -84,39 +73,22 @@ export function openMenu(anchor, items, kind = '') {
   menu.tabIndex = -1;
   (anchor.closest('.tool') || document.body).append(menu); // outside that dialog, screen readers would miss it
   anchor.ariaExpanded = 'true';
-  const from = boxOf(anchor);
-  const rest = restBox(menu, from, anchor);
-  open = { menu, anchor, rest };
-  menu.classList.add('small');
-  shape(menu, from, rest);
-  menu.getBoundingClientRect(); // it starts from here
-  menu.classList.add('moving');
-  menu.classList.remove('small');
-  shape(menu, rest, rest);
+  place(menu, boxOf(anchor), anchor);
+  open = { menu, anchor };
   (byKeyboard && itemsOf(menu)[0] || menu).focus({ preventScroll: true });
-  settled(menu, () => {
-    if (open?.menu !== menu) return;
-    menu.classList.remove('moving');
-    menu.style.height = ''; // after turning the phone it must still fit
-    bend(menu);
-  });
+  settled(menu, () => open?.menu === menu && bend(menu));
 }
 
 /** Returns whether a menu was open. */
 export function closeMenu() {
   if (!open) return false;
-  const { menu, anchor, rest } = open;
+  const { menu, anchor } = open;
   open = null;
   anchor.ariaExpanded = 'false';
   if (menu.contains(document.activeElement)) anchor.focus({ preventScroll: true });
   menu.inert = true;
-  if (!menu.classList.contains('moving')) {
-    menu.style.height = `${menu.offsetHeight}px`;
-    menu.getBoundingClientRect();
-  }
-  menu.classList.add('moving', 'small', 'leaving');
-  // Without its button, or with less motion, it only fades.
-  if (!calm.matches && anchor.getClientRects().length) shape(menu, boxOf(anchor), rest);
+  menu.classList.add('leaving');
+  if (!anchor.getClientRects().length) menu.style.scale = 1; // without its button it only fades
   settled(menu, () => menu.remove());
   return true;
 }
